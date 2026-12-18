@@ -1,0 +1,223 @@
+"""Temporal debouncing, last-known-state preservation, alerts, and arrival/departure logs."""
+
+from __future__ import annotations
+
+from collections import deque
+from dataclasses import dataclass, field
+from datetime import datetime, timezone
+import time
+from typing import Any, Optional
+
+
+def iso_now() -> str:
+    return datetime.now(timezone.utc).astimezone().isoformat(timespec="seconds")
+
+
+@dataclass
+class StateUpdate:
+    slots_payload: str
+    slots_changed: bool
+    confirmed_occupied: list[bool]
+    new_alerts: list[dict[str, Any]] = field(default_factory=list)
+    active_alerts: dict[str, dict[str, Any]] = field(default_factory=dict)
+    new_events: list[dict[str, Any]] = field(default_factory=list)
+
+
+class ParkingStateManager:
+    """
+    Maintains stable slot states with ~1s debounce and generates real-time alerts:
+      - lot_full
+      - camera_lost
+      - markers_missing
+      - car_straddling
+    """
+
+    def __init__(self, num_slots: int = 4, debounce_seconds: float = 1.0) -> None:
+        self.num_slots = int(num_slots)
+        self.debounce_seconds = float(debounce_seconds)
+
+        # Confirmed state: False = free ('1'), True = occupied ('0')
+        self.confirmed_occupied: list[bool] = [False] * self.num_slots
+        self._pending_state: list[Optional[bool]] = [None] * self.num_slots
+        self._pending_since: list[Optional[float]] = [None] * self.num_slots
+
+        # Tracking sustained conditions before raising alerts
+        self._markers_missing_since: Optional[float] = None
+        self._straddle_since: dict[tuple[int, int], float] = {}
+
+        # Currently active alerts keyed by alert key (prevents MQTT spam)
+        self.active_alerts: dict[str, dict[str, Any]] = {}
+        self.event_log: deque[dict[str, Any]] = deque(maxlen=100)
+        self.alert_history: deque[dict[str, Any]] = deque(maxlen=50)
+
+    def set_debounce(self, debounce_seconds: float) -> None:
+        self.debounce_seconds = max(0.2, min(5.0, float(debounce_seconds)))
+
+    def slots_payload(self) -> str:
+        """Return 4-char MQTT payload: '1' = free, '0' = occupied."""
+        return "".join("0" if occ else "1" for occ in self.confirmed_occupied)
+
+    def free_count(self) -> int:
+        return sum(1 for occ in self.confirmed_occupied if not occ)
+
+    def _reset_slot_pending(self) -> None:
+        for i in range(self.num_slots):
+            self._pending_state[i] = None
+            self._pending_since[i] = None
+
+    def _raise_alert(
+        self,
+        key: str,
+        alert_type: str,
+        slot: Optional[int],
+        message: str,
+        new_alerts: list[dict[str, Any]],
+    ) -> None:
+        if key in self.active_alerts:
+            return
+        alert = {
+            "type": alert_type,
+            "slot": slot,
+            "message": message,
+            "timestamp": iso_now(),
+        }
+        self.active_alerts[key] = alert
+        self.alert_history.appendleft(alert)
+        new_alerts.append(alert)
+
+    def _clear_alert(self, key: str) -> None:
+        self.active_alerts.pop(key, None)
+
+    def update(
+        self,
+        camera_connected: bool,
+        all_markers_found: bool,
+        missing_markers: list[int],
+        raw_occupied: Optional[list[bool]] = None,
+        straddling_pairs: Optional[list[tuple[int, int]]] = None,
+        detector_ready: bool = True,
+        now: Optional[float] = None,
+    ) -> StateUpdate:
+        ts = time.monotonic() if now is None else now
+        new_alerts: list[dict[str, Any]] = []
+        new_events: list[dict[str, Any]] = []
+        slots_changed = False
+
+        # 1. Camera lost handling (keep last known state)
+        if not camera_connected:
+            self._reset_slot_pending()
+            self._markers_missing_since = None
+            self._straddle_since.clear()
+            self._raise_alert(
+                key="camera_lost",
+                alert_type="camera_lost",
+                slot=None,
+                message="Mất tín hiệu từ camera điện thoại!",
+                new_alerts=new_alerts,
+            )
+            return StateUpdate(
+                slots_payload=self.slots_payload(),
+                slots_changed=False,
+                confirmed_occupied=list(self.confirmed_occupied),
+                new_alerts=new_alerts,
+                active_alerts=dict(self.active_alerts),
+                new_events=new_events,
+            )
+        else:
+            self._clear_alert("camera_lost")
+
+        # 2. Missing ArUco markers handling (keep last known state)
+        if not all_markers_found:
+            self._reset_slot_pending()
+            self._straddle_since.clear()
+            if self._markers_missing_since is None:
+                self._markers_missing_since = ts
+            elif (ts - self._markers_missing_since) >= 0.6:
+                missing_str = ", ".join(str(m) for m in missing_markers)
+                self._raise_alert(
+                    key="markers_missing",
+                    alert_type="markers_missing",
+                    slot=None,
+                    message=f"Không nhìn thấy đủ 4 mã ArUco (thiếu ID: {missing_str}). Đang giữ trạng thái gần nhất.",
+                    new_alerts=new_alerts,
+                )
+            return StateUpdate(
+                slots_payload=self.slots_payload(),
+                slots_changed=False,
+                confirmed_occupied=list(self.confirmed_occupied),
+                new_alerts=new_alerts,
+                active_alerts=dict(self.active_alerts),
+                new_events=new_events,
+            )
+        else:
+            self._markers_missing_since = None
+            self._clear_alert("markers_missing")
+
+        # 3. Per-slot debouncing (only when detector is ready)
+        if detector_ready and raw_occupied is not None and len(raw_occupied) == self.num_slots:
+            for i in range(self.num_slots):
+                raw_val = bool(raw_occupied[i])
+                if raw_val == self.confirmed_occupied[i]:
+                    self._pending_state[i] = None
+                    self._pending_since[i] = None
+                    continue
+
+                if self._pending_state[i] != raw_val:
+                    self._pending_state[i] = raw_val
+                    self._pending_since[i] = ts
+                elif self._pending_since[i] is not None and (ts - self._pending_since[i]) >= self.debounce_seconds:
+                    self.confirmed_occupied[i] = raw_val
+                    self._pending_state[i] = None
+                    self._pending_since[i] = None
+                    slots_changed = True
+
+                    action = "arrived" if raw_val else "left"
+                    msg = f"Xe vào Ô {i + 1}" if raw_val else f"Xe rời Ô {i + 1}"
+                    ev = {
+                        "slot": i + 1,
+                        "action": action,
+                        "message": msg,
+                        "timestamp": iso_now(),
+                    }
+                    self.event_log.appendleft(ev)
+                    new_events.append(ev)
+
+        # 4. Lot full alert
+        if all(self.confirmed_occupied):
+            self._raise_alert(
+                key="lot_full",
+                alert_type="lot_full",
+                slot=None,
+                message="Bãi đỗ xe đã hết chỗ trống (0/4 chỗ)!",
+                new_alerts=new_alerts,
+            )
+        else:
+            self._clear_alert("lot_full")
+
+        # 5. Car straddling alert (debounced to avoid hand-passing false triggers)
+        current_pairs = set(straddling_pairs or [])
+        for pair in list(self._straddle_since.keys()):
+            if pair not in current_pairs:
+                del self._straddle_since[pair]
+                self._clear_alert(f"car_straddling_{pair[0]}_{pair[1]}")
+
+        for pair in current_pairs:
+            if pair not in self._straddle_since:
+                self._straddle_since[pair] = ts
+            elif (ts - self._straddle_since[pair]) >= self.debounce_seconds:
+                self._raise_alert(
+                    key=f"car_straddling_{pair[0]}_{pair[1]}",
+                    alert_type="car_straddling",
+                    slot=pair[0],
+                    message=f"Phát hiện xe đỗ đè lên vạch giữa Ô {pair[0]} và Ô {pair[1]}!",
+                    new_alerts=new_alerts,
+                )
+
+        return StateUpdate(
+            slots_payload=self.slots_payload(),
+            slots_changed=slots_changed,
+            confirmed_occupied=list(self.confirmed_occupied),
+            new_alerts=new_alerts,
+            active_alerts=dict(self.active_alerts),
+            new_events=new_events,
+        )
