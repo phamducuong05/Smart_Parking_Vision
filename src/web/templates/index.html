@@ -1,0 +1,163 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Bãi Đỗ Xe Thông Minh — Smart Parking Vision</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}" />
+  <script src="https://unpkg.com/mqtt@5.10.1/dist/mqtt.min.js"></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <div class="brand-icon">P</div>
+      <div>
+        <h1>Bãi Đỗ Xe Thông Minh</h1>
+        <p class="subtitle">Giám sát thời gian thực • Prefix MQTT: <code id="mqtt-prefix">{{ initial.mqtt.prefix }}</code></p>
+      </div>
+    </div>
+
+    <div class="status-badges">
+      <div class="badge badge-offline" id="badge-esp32">
+        <span class="dot"></span>
+        <span>ESP32: <strong id="esp32-state-text">Ngoại tuyến</strong></span>
+      </div>
+      <div class="badge badge-warn" id="badge-mqtt">
+        <span class="dot"></span>
+        <span>MQTT: <strong id="mqtt-state-text">Đang kết nối...</strong></span>
+      </div>
+      <div class="badge badge-warn" id="badge-camera">
+        <span class="dot"></span>
+        <span>Camera: <strong id="camera-state-text">--</strong></span>
+      </div>
+      <div class="badge badge-warn" id="badge-aruco">
+        <span class="dot"></span>
+        <span>ArUco: <strong id="aruco-state-text">--</strong></span>
+      </div>
+    </div>
+  </header>
+
+  <main class="layout">
+    <!-- LEFT COLUMN: LIVE VIDEO & CONTROLS -->
+    <section class="col-left">
+      <div class="card">
+        <div class="card-header">
+          <h2>Camera trực tiếp</h2>
+          <div class="view-tabs">
+            <button class="btn btn-sm active" id="btn-view-warped" data-view="warped">Góc nhìn trên xuống</button>
+            <button class="btn btn-sm" id="btn-view-raw" data-view="raw">Camera gốc (ArUco)</button>
+          </div>
+        </div>
+
+        <div class="video-wrap">
+          <img id="video-stream" src="/video_feed?view=warped" alt="Video trực tiếp bãi đỗ xe" />
+        </div>
+
+        <div class="metrics-bar">
+          <div class="metric-item">
+            <span class="metric-label">Bộ nhận diện</span>
+            <strong id="detector-mode">{{ initial.detector.type }}</strong>
+          </div>
+          <div class="metric-item">
+            <span class="metric-label">Trạng thái ảnh mẫu</span>
+            <strong id="ref-status">{{ 'Đã sẵn sàng' if initial.detector.has_reference else 'Chưa chụp' }}</strong>
+          </div>
+          <div class="metric-item">
+            <span class="metric-label">Ô 1 / Ô 2 / Ô 3 / Ô 4 (%)</span>
+            <strong id="slot-scores">0% / 0% / 0% / 0%</strong>
+          </div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-header">
+          <h2>Hiệu chỉnh &amp; Chụp ảnh mẫu (Phase 1)</h2>
+          <button class="btn btn-primary" id="btn-capture-ref">Chụp ảnh mẫu bãi trống</button>
+        </div>
+
+        <div id="action-toast" class="toast hidden"></div>
+
+        <div class="controls-grid">
+          <label class="control">
+            <div class="control-head">
+              <span>Ngưỡng chênh lệch sáng (diff_threshold)</span>
+              <strong id="val-diff">{{ initial.detector.diff_threshold }}</strong>
+            </div>
+            <input type="range" id="slider-diff" min="10" max="100" step="1" value="{{ initial.detector.diff_threshold }}" />
+          </label>
+
+          <label class="control">
+            <div class="control-head">
+              <span>Tỷ lệ pixel có xe (occupied_ratio)</span>
+              <strong id="val-ratio">{{ (initial.detector.occupied_ratio * 100) | round(0) | int }}%</strong>
+            </div>
+            <input type="range" id="slider-ratio" min="5" max="50" step="1" value="{{ (initial.detector.occupied_ratio * 100) | round(0) | int }}" />
+          </label>
+
+          <label class="control">
+            <div class="control-head">
+              <span>Thời gian chống nhiễu (debounce)</span>
+              <strong id="val-debounce">{{ initial.detector.debounce_seconds }}s</strong>
+            </div>
+            <input type="range" id="slider-debounce" min="0.4" max="3.0" step="0.1" value="{{ initial.detector.debounce_seconds }}" />
+          </label>
+        </div>
+
+        <div class="card-footer">
+          <span class="hint">Mẹo: Dọn sạch xe khỏi 4 ô rồi bấm "Chụp ảnh mẫu bãi trống" để nhận diện chính xác nhất.</span>
+          <button class="btn btn-secondary" id="btn-save-config">Lưu thông số</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- RIGHT COLUMN: LOT DIAGRAM, ALERTS, EVENT LOG -->
+    <section class="col-right">
+      <div class="card">
+        <div class="card-header">
+          <h2>Sơ đồ bãi đỗ (4 ô)</h2>
+          <div class="free-counter" id="free-counter">
+            Còn trống: <strong id="free-count">{{ initial.free_count }}</strong> / 4
+          </div>
+        </div>
+
+        <div class="lot-diagram" id="lot-diagram">
+          {% for i in range(4) %}
+          <div class="slot-card slot-free" id="slot-card-{{ i }}">
+            <div class="slot-title">Ô {{ i + 1 }}</div>
+            <div class="slot-icon" id="slot-icon-{{ i }}">✓</div>
+            <div class="slot-state" id="slot-state-{{ i }}">Trống</div>
+            <div class="slot-led" id="slot-led-{{ i }}">LED: BẬT</div>
+          </div>
+          {% endfor %}
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-header">
+          <h2>Cảnh báo thời gian thực</h2>
+          <button class="btn btn-sm" id="btn-clear-alerts">Xóa lịch sử</button>
+        </div>
+        <div class="active-alerts hidden" id="active-alerts"></div>
+        <div class="alert-list" id="alert-list">
+          <div class="empty-state">Chưa có cảnh báo nào — hệ thống đang ổn định.</div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-header">
+          <h2>Nhật ký xe vào / ra</h2>
+          <button class="btn btn-sm" id="btn-clear-events">Xóa nhật ký</button>
+        </div>
+        <div class="event-list" id="event-list">
+          <div class="empty-state">Chưa ghi nhận lượt xe vào/ra nào.</div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <script>
+    window.INITIAL_STATE = {{ initial | tojson }};
+  </script>
+  <script src="{{ url_for('static', filename='app.js') }}"></script>
+</body>
+</html>
