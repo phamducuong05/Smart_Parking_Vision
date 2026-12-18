@@ -1,0 +1,40 @@
+{
+  "camera": {
+    "source": 1,
+    "width": 1280,
+    "height": 720,
+    "reconnect_interval": 2.0
+  },
+  "mqtt": {
+    "broker": "broker.hivemq.com",
+    "port": 1883,
+    "ws_url": "wss://broker.hivemq.com:8884/mqtt",
+    "prefix": "baido_spv_8842"
+  },
+  "warp": {
+    "width": 800,
+    "height": 400
+  },
+  "slots": [
+    [55, 70, 155, 260],
+    [230, 70, 155, 260],
+    [415, 70, 155, 260],
+    [590, 70, 155, 260]
+  ],
+  "detector": {
+    "type": "reference",
+    "reference_image": "data/reference.jpg",
+    "diff_threshold": 30,
+    "occupied_ratio": 0.14,
+    "straddle_ratio": 0.20,
+    "debounce_seconds": 1.0,
+    "detect_fps": 5.0,
+    "yolo_model": "models/yolo11n_car.pt",
+    "yolo_confidence": 0.35
+  },
+  "web": {
+    "host": "0.0.0.0",
+    "port": 5000,
+    "jpeg_quality": 80
+  }
+}
