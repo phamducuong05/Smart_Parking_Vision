@@ -1,4 +1,4 @@
-"""Shared detector interface for Phase 1 (reference) and Phase 2 (YOLO11n)."""
+"""Detector interface for parking slot occupancy analysis."""
 
 from __future__ import annotations
 
@@ -16,11 +16,10 @@ class DetectionResult:
     straddling_pairs: list[tuple[int, int]] = field(default_factory=list)
     ready: bool = True
     status_note: str = ""
-    boxes: list[tuple[int, int, int, int, float]] = field(default_factory=list)
 
 
 class BaseDetector(ABC):
-    """Common interface implemented by both ReferenceDetector and YoloDetector."""
+    """Common detector interface so alternative detectors can be plugged in later."""
 
     @property
     @abstractmethod

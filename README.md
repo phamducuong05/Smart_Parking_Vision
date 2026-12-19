@@ -31,9 +31,7 @@ Laptop (Python: OpenCV + Flask) ──► MQTT Broker (HiveMQ) ──► ESP32 �
 ## Key Features
 
 - **Perspective-Corrected Vision**: Automatically detects 4 ArUco markers and warps the lot to a fixed top-down view, with ~1-second debouncing to eliminate flicker.
-- **Pluggable Detection Pipeline**:
-  - *Phase 1*: Reference image comparison against an empty-lot snapshot (with capture trigger and adjustable thresholds).
-  - *Phase 2 (Optional)*: Single-class (`car`) YOLO11n detector behind the same detector interface.
+- **Reference-Based Detection**: Compares each slot against an empty-lot snapshot (with capture trigger and adjustable thresholds) behind a clean `BaseDetector` interface ready for future detector extensions.
 - **MQTT Synchronization**: Uses `broker.hivemq.com`. LED **ON** = free (`1`), LED **OFF** = occupied (`0`). Includes WiFi/MQTT auto-reconnect and ESP32 `online`/`offline` Last Will status.
 - **Real-Time Web Dashboard (Vietnamese UI)**:
   - Smooth MJPEG live video with detection overlays (green = free, red = occupied).
@@ -119,8 +117,7 @@ python -m unittest discover -s tests -v
 4. ArUco marker detection and top-down perspective warping (`src/vision/warp.py`, `scripts/test_aruco_warp.py`).
 5. Slot occupancy detection via reference comparison, publishing to MQTT (`src/vision/ref_detector.py`, `src/mqtt_client.py`, `scripts/test_detection_mqtt.py`).
 6. Web dashboard with live MJPEG video and slot/device status (`src/web/`, `src/main.py`).
-7. Real-time alerts and event log (`src/vision/state_manager.py`, `src/web/static/app.js`).
-8. *(Optional)* YOLO11n detector integration (`src/vision/yolo_detector.py`, `scripts/collect_yolo_frames.py`).
+7. Real-time alerts, event log, and PostgreSQL/Neon session tracking (`src/vision/state_manager.py`, `src/vision/session_store.py`, `src/web/static/app.js`).
 
 ---
 

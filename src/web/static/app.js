@@ -384,10 +384,8 @@
       );
 
       const det = data.detector || {};
-      $("detector-mode").textContent = det.type === "yolo" ? "YOLO11n" : "So sánh ảnh mẫu";
-      $("ref-status").textContent = det.type === "yolo"
-        ? (det.ready ? "Model sẵn sàng" : "Chưa có model")
-        : (det.has_reference ? "Đã sẵn sàng" : "Chưa chụp ảnh mẫu");
+      $("detector-mode").textContent = "So sánh ảnh mẫu";
+      $("ref-status").textContent = det.has_reference ? "Đã sẵn sàng" : "Chưa chụp ảnh mẫu";
 
       const scores = (data.scores || [0, 0, 0, 0]).map((s) => `${(s * 100).toFixed(1)}%`);
       $("slot-scores").textContent = scores.join(" / ");

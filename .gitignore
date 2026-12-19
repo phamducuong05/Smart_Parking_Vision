@@ -10,14 +10,11 @@ env/
 .env
 firmware/esp32_parking/secrets.h
 
-# Runtime generated data & large ML weights
+# Runtime generated data
 data/reference.jpg
 data/parking_sessions.json
 data/parking_sessions.json.tmp
 data/*.db
-data/yolo_dataset/
-models/*.pt
-models/*.onnx
 
 # IDE / OS
 .vscode/

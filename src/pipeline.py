@@ -17,18 +17,10 @@ from .vision.ref_detector import ReferenceDetector
 from .vision.session_store import ParkingSessionStore
 from .vision.state_manager import ParkingStateManager
 from .vision.warp import ArucoWarper, WarpResult
-from .vision.yolo_detector import YoloDetector
 
 
 def build_detector(cfg: dict[str, Any]) -> BaseDetector:
     det_cfg = cfg["detector"]
-    det_type = str(det_cfg.get("type", "reference")).strip().lower()
-    if det_type == "yolo":
-        model_path = resolve_project_path(det_cfg.get("yolo_model", "models/yolo11n_car.pt"))
-        return YoloDetector(
-            model_path=model_path,
-            confidence=float(det_cfg.get("yolo_confidence", 0.35)),
-        )
     ref_path = resolve_project_path(det_cfg.get("reference_image", "data/reference.jpg"))
     return ReferenceDetector(
         reference_path=ref_path,
@@ -218,9 +210,9 @@ class ParkingPipeline:
             self.mqtt.publish_alert(alert)
 
     def capture_reference(self) -> tuple[bool, str]:
-        """Capture current warped frame as the empty-lot reference image (Phase 1)."""
+        """Capture current warped frame as the empty-lot reference image."""
         if not isinstance(self.detector, ReferenceDetector):
-            return False, "Đang dùng chế độ YOLO, không cần chụp ảnh mẫu."
+            return False, "Bộ nhận diện hiện tại không hỗ trợ chụp ảnh mẫu."
 
         frame, _, connected = self.camera.get_frame()
         if not connected or frame is None:
@@ -380,20 +372,6 @@ class ParkingPipeline:
         active_by_slot: Optional[dict[str, dict[str, Any]]] = None,
     ) -> np.ndarray:
         overlay = vis.copy()
-
-        # Draw YOLO car bounding boxes if present (Phase 2)
-        for bx1, by1, bx2, by2, conf in det_res.boxes:
-            cv2.rectangle(vis, (bx1, by1), (bx2, by2), (255, 220, 0), 2)
-            cv2.putText(
-                vis,
-                f"car {conf:.2f}",
-                (bx1, max(18, by1 - 6)),
-                cv2.FONT_HERSHEY_SIMPLEX,
-                0.5,
-                (255, 220, 0),
-                2,
-                cv2.LINE_AA,
-            )
 
         straddle_slots = {s for pair in det_res.straddling_pairs for s in pair}
 

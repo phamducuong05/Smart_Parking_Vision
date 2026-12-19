@@ -41,8 +41,6 @@ DEFAULT_CONFIG: dict[str, Any] = {
         "straddle_ratio": 0.20,
         "debounce_seconds": 1.0,
         "detect_fps": 5.0,
-        "yolo_model": "models/yolo11n_car.pt",
-        "yolo_confidence": 0.35,
     },
     "web": {
         "host": "0.0.0.0",
