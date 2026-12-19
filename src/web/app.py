@@ -78,4 +78,30 @@ def create_app(pipeline: ParkingPipeline) -> Flask:
         ok, message = pipeline.update_slot_rects(slots)
         return jsonify({"ok": ok, "message": message}), (200 if ok else 400)
 
+    @app.route("/api/sessions")
+    def api_sessions():
+        return jsonify({
+            "sessions": pipeline.session_store.list_sessions(limit=200),
+            "active_by_slot": pipeline.session_store.get_active_by_slot(),
+            "summary": pipeline.session_store.get_summary(),
+        })
+
+    @app.route("/api/sessions/export")
+    def api_sessions_export():
+        csv_text = pipeline.session_store.export_csv()
+        return Response(
+            csv_text,
+            mimetype="text/csv; charset=utf-8",
+            headers={"Content-Disposition": "attachment; filename=lich_su_do_xe.csv"},
+        )
+
+    @app.route("/api/sessions/clear", methods=["POST"])
+    def api_sessions_clear():
+        removed = pipeline.session_store.clear_completed()
+        return jsonify({
+            "ok": True,
+            "removed": removed,
+            "message": f"Đã xóa {removed} lượt đỗ đã hoàn tất.",
+        })
+
     return app

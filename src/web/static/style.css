@@ -382,6 +382,153 @@ body {
   margin-top: 6px;
 }
 
+.slot-timer {
+  font-size: 12px;
+  font-weight: 700;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  color: #fde68a;
+  margin-top: 5px;
+  min-height: 16px;
+}
+
+.col-full {
+  grid-column: 1 / -1;
+}
+
+.session-header {
+  flex-wrap: wrap;
+}
+
+.session-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.session-actions a.btn {
+  text-decoration: none;
+  display: inline-flex;
+  align-items: center;
+}
+
+.select-input {
+  background: #0f172a;
+  color: var(--text);
+  border: 1px solid var(--card-border);
+  border-radius: 8px;
+  padding: 5px 10px;
+  font-size: 12.5px;
+  outline: none;
+}
+
+.summary-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 12px;
+  margin-bottom: 14px;
+}
+
+@media (max-width: 680px) {
+  .summary-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.summary-box {
+  background: #0f172a;
+  border: 1px solid var(--card-border);
+  border-radius: 10px;
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.summary-label {
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.summary-val {
+  font-size: 20px;
+  font-weight: 700;
+}
+
+.summary-active {
+  color: #fca5a5;
+}
+
+.table-wrap {
+  overflow-x: auto;
+  max-height: 320px;
+  overflow-y: auto;
+  border: 1px solid var(--card-border);
+  border-radius: 10px;
+}
+
+.session-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13.5px;
+}
+
+.session-table th {
+  position: sticky;
+  top: 0;
+  background: #0b1220;
+  color: var(--muted);
+  text-align: left;
+  font-weight: 600;
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--card-border);
+}
+
+.session-table td {
+  padding: 9px 12px;
+  border-bottom: 1px solid rgba(51, 65, 85, 0.55);
+}
+
+.session-table tbody tr:hover {
+  background: rgba(51, 65, 85, 0.25);
+}
+
+.id-pill {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-weight: 700;
+  font-size: 12.5px;
+  color: #93c5fd;
+  background: rgba(59, 130, 246, 0.16);
+  border: 1px solid rgba(59, 130, 246, 0.4);
+  padding: 2px 8px;
+  border-radius: 6px;
+}
+
+.status-pill {
+  display: inline-block;
+  font-size: 12px;
+  font-weight: 700;
+  padding: 2px 9px;
+  border-radius: 999px;
+}
+
+.status-parked {
+  background: var(--red-bg);
+  color: #fecaca;
+  border: 1px solid rgba(239, 68, 68, 0.5);
+}
+
+.status-completed {
+  background: var(--green-bg);
+  color: #bbf7d0;
+  border: 1px solid rgba(34, 197, 94, 0.45);
+}
+
+.duration-cell {
+  font-weight: 600;
+  color: #fde68a;
+}
+
 .active-alerts {
   display: flex;
   flex-direction: column;

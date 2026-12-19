@@ -127,6 +127,7 @@
             <div class="slot-icon" id="slot-icon-{{ i }}">✓</div>
             <div class="slot-state" id="slot-state-{{ i }}">Trống</div>
             <div class="slot-led" id="slot-led-{{ i }}">LED: BẬT</div>
+            <div class="slot-timer" id="slot-timer-{{ i }}">—</div>
           </div>
           {% endfor %}
         </div>
@@ -150,6 +151,69 @@
         </div>
         <div class="event-list" id="event-list">
           <div class="empty-state">Chưa ghi nhận lượt xe vào/ra nào.</div>
+        </div>
+      </div>
+    </section>
+
+    <!-- FULL-WIDTH SECTION: PARKING SESSIONS MANAGEMENT (ID & HOLD DURATION) -->
+    <section class="col-full">
+      <div class="card">
+        <div class="card-header session-header">
+          <div>
+            <h2>Quản lý lượt đỗ xe theo ID &amp; Thời gian giữ chỗ</h2>
+            <p class="subtitle">Tự động cấp mã ID, lưu giờ đến/rời đi và thời lượng giữ chỗ vào <code>data/parking_sessions.json</code></p>
+          </div>
+          <div class="session-actions">
+            <select id="filter-session-status" class="select-input">
+              <option value="all">Tất cả trạng thái</option>
+              <option value="parked">Đang đỗ</option>
+              <option value="completed">Đã rời đi</option>
+            </select>
+            <select id="filter-session-slot" class="select-input">
+              <option value="all">Tất cả 4 ô</option>
+              <option value="1">Ô 1</option>
+              <option value="2">Ô 2</option>
+              <option value="3">Ô 3</option>
+              <option value="4">Ô 4</option>
+            </select>
+            <a href="/api/sessions/export" class="btn btn-sm btn-secondary" download="lich_su_do_xe.csv">Xuất Excel (CSV)</a>
+            <button class="btn btn-sm" id="btn-clear-sessions">Xóa lịch sử đã xong</button>
+          </div>
+        </div>
+
+        <div class="summary-grid">
+          <div class="summary-box">
+            <span class="summary-label">Tổng số lượt đỗ</span>
+            <strong class="summary-val" id="sum-total">{{ initial.session_summary.total_sessions if initial.session_summary else 0 }}</strong>
+          </div>
+          <div class="summary-box">
+            <span class="summary-label">Xe đang giữ chỗ</span>
+            <strong class="summary-val summary-active" id="sum-active">{{ initial.session_summary.active_count if initial.session_summary else 0 }}</strong>
+          </div>
+          <div class="summary-box">
+            <span class="summary-label">Thời gian giữ chỗ trung bình</span>
+            <strong class="summary-val" id="sum-avg">{{ initial.session_summary.avg_duration_text if initial.session_summary else '—' }}</strong>
+          </div>
+        </div>
+
+        <div class="table-wrap">
+          <table class="session-table">
+            <thead>
+              <tr>
+                <th>Mã ID</th>
+                <th>Vị trí</th>
+                <th>Trạng thái</th>
+                <th>Thời gian đến</th>
+                <th>Thời gian rời đi</th>
+                <th>Thời gian giữ chỗ</th>
+              </tr>
+            </thead>
+            <tbody id="session-tbody">
+              <tr>
+                <td colspan="6" class="empty-state">Chưa có lượt đỗ xe nào được lưu.</td>
+              </tr>
+            </tbody>
+          </table>
         </div>
       </div>
     </section>

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import datetime, timedelta, timezone
 import sys
 import tempfile
 import unittest
@@ -16,6 +17,7 @@ if str(PROJECT_ROOT) not in sys.path:
 
 from src.pipeline import ParkingPipeline
 from src.vision.ref_detector import ReferenceDetector
+from src.vision.session_store import ParkingSessionStore, format_duration_vi
 from src.vision.state_manager import ParkingStateManager
 from src.vision.warp import ArucoWarper
 from src.vision.yolo_detector import YoloDetector
@@ -153,6 +155,69 @@ class TestParkingStateManager(unittest.TestCase):
         self.assertIn("car_straddling", alert_types)
 
 
+class TestParkingSessionStore(unittest.TestCase):
+    def test_session_lifecycle_persistence_and_csv_export(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            store_path = Path(tmpdir) / "sessions.json"
+            store = ParkingSessionStore(store_path, id_prefix="XE")
+
+            t0 = datetime(2026, 12, 19, 15, 0, 0, tzinfo=timezone(timedelta(hours=7)))
+            s1 = store.start_session(slot=1, arrived_at=t0)
+            self.assertEqual(s1["id"], "XE-0001")
+            self.assertEqual(s1["status"], "parked")
+            self.assertEqual(s1["slot"], 1)
+
+            # Live elapsed check while parked
+            active = store.get_active_by_slot(now=t0 + timedelta(seconds=75))
+            self.assertIn("1", active)
+            self.assertEqual(active["1"]["duration_seconds"], 75)
+            self.assertEqual(active["1"]["duration_text"], "1 phút 15 giây")
+
+            # Departure finishes session and persists duration
+            ended = store.end_session(slot=1, left_at=t0 + timedelta(seconds=125))
+            self.assertIsNotNone(ended)
+            self.assertEqual(ended["id"], "XE-0001")
+            self.assertEqual(ended["status"], "completed")
+            self.assertEqual(ended["duration_seconds"], 125)
+            self.assertEqual(ended["duration_text"], "2 phút 05 giây")
+
+            # Reloading from disk preserves ID sequence & history
+            reloaded = ParkingSessionStore(store_path, id_prefix="XE")
+            s2 = reloaded.start_session(slot=3, arrived_at=t0 + timedelta(minutes=5))
+            self.assertEqual(s2["id"], "XE-0002")
+            self.assertEqual(len(reloaded.list_sessions()), 2)
+
+            csv_text = reloaded.export_csv()
+            self.assertIn("XE-0001", csv_text)
+            self.assertIn("XE-0002", csv_text)
+            self.assertIn("2 phút 05 giây", csv_text)
+
+    def test_state_manager_records_sessions_on_arrive_and_leave(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            store = ParkingSessionStore(Path(tmpdir) / "sessions.json")
+            sm = ParkingStateManager(num_slots=4, debounce_seconds=1.0, session_store=store)
+
+            # Arrive in Slot 2
+            sm.update(True, True, [], [False, True, False, False], [], True, now=1.0)
+            u_in = sm.update(True, True, [], [False, True, False, False], [], True, now=2.1)
+            self.assertTrue(u_in.slots_changed)
+            self.assertEqual(u_in.new_events[0]["id"], "XE-0001")
+            self.assertIn("2", store.get_active_by_slot())
+
+            # Leave Slot 2
+            sm.update(True, True, [], [False, False, False, False], [], True, now=5.0)
+            u_out = sm.update(True, True, [], [False, False, False, False], [], True, now=6.2)
+            self.assertTrue(u_out.slots_changed)
+            self.assertEqual(u_out.new_events[0]["id"], "XE-0001")
+            self.assertEqual(store.get_active_by_slot(), {})
+            self.assertEqual(store.list_sessions()[0]["status"], "completed")
+
+    def test_format_duration_vi(self):
+        self.assertEqual(format_duration_vi(9), "9 giây")
+        self.assertEqual(format_duration_vi(65), "1 phút 05 giây")
+        self.assertEqual(format_duration_vi(3662), "1 giờ 01 phút 02 giây")
+
+
 class TestFlaskDashboard(unittest.TestCase):
     def test_routes_and_vietnamese_ui(self):
         pipeline = ParkingPipeline(enable_mqtt=False)
@@ -165,12 +230,23 @@ class TestFlaskDashboard(unittest.TestCase):
         self.assertIn("Bãi Đỗ Xe Thông Minh", html)
         self.assertIn("Cảnh báo thời gian thực", html)
         self.assertIn("Nhật ký xe vào / ra", html)
+        self.assertIn("Quản lý lượt đỗ xe theo ID", html)
 
         status_resp = client.get("/api/status")
         self.assertEqual(status_resp.status_code, 200)
         data = status_resp.get_json()
         self.assertEqual(data["slots_payload"], "1111")
         self.assertEqual(data["free_count"], 4)
+        self.assertIn("sessions", data)
+        self.assertIn("session_summary", data)
+
+        sess_resp = client.get("/api/sessions")
+        self.assertEqual(sess_resp.status_code, 200)
+        self.assertIn("sessions", sess_resp.get_json())
+
+        csv_resp = client.get("/api/sessions/export")
+        self.assertEqual(csv_resp.status_code, 200)
+        self.assertIn("text/csv", csv_resp.content_type)
 
 
 if __name__ == "__main__":

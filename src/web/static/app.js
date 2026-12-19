@@ -18,6 +18,8 @@
   let lastSlotsPayload = null;
   const alertsHistory = [];
   const eventsHistory = [];
+  let sessionsList = [];
+  let activeBySlot = {};
 
   // DOM helpers
   const $ = (id) => document.getElementById(id);
@@ -29,6 +31,119 @@
     const d = new Date(isoStr);
     if (Number.isNaN(d.getTime())) return String(isoStr);
     return d.toLocaleTimeString("vi-VN", { hour12: false });
+  }
+
+  function formatDateTime(isoStr) {
+    if (!isoStr) return "—";
+    const d = new Date(isoStr);
+    if (Number.isNaN(d.getTime())) return String(isoStr);
+    const time = d.toLocaleTimeString("vi-VN", { hour12: false });
+    const date = d.toLocaleDateString("vi-VN");
+    return `${time} (${date})`;
+  }
+
+  function formatDurationVi(totalSeconds) {
+    const sec = Math.max(0, Math.floor(Number(totalSeconds) || 0));
+    const hours = Math.floor(sec / 3600);
+    const minutes = Math.floor((sec % 3600) / 60);
+    const rem = sec % 60;
+    const pad = (n) => String(n).padStart(2, "0");
+    if (hours > 0) return `${hours} giờ ${pad(minutes)} phút ${pad(rem)} giây`;
+    if (minutes > 0) return `${minutes} phút ${pad(rem)} giây`;
+    return `${rem} giây`;
+  }
+
+  function formatMmSs(totalSeconds) {
+    const sec = Math.max(0, Math.floor(Number(totalSeconds) || 0));
+    const hours = Math.floor(sec / 3600);
+    const minutes = Math.floor((sec % 3600) / 60);
+    const rem = sec % 60;
+    const pad = (n) => String(n).padStart(2, "0");
+    return hours > 0 ? `${hours}:${pad(minutes)}:${pad(rem)}` : `${pad(minutes)}:${pad(rem)}`;
+  }
+
+  function liveElapsedSeconds(session) {
+    if (!session) return 0;
+    if (session.status !== "parked") return Number(session.duration_seconds) || 0;
+    const arrivedMs = Date.parse(session.arrived_at);
+    if (Number.isNaN(arrivedMs)) return Number(session.duration_seconds) || 0;
+    return Math.max(0, Math.floor((Date.now() - arrivedMs) / 1000));
+  }
+
+  function renderSlotTimers() {
+    for (let i = 0; i < 4; i++) {
+      const el = $(`slot-timer-${i}`);
+      if (!el) continue;
+      const active = activeBySlot[String(i + 1)];
+      if (active && active.status === "parked") {
+        el.textContent = `${active.id} • ${formatMmSs(liveElapsedSeconds(active))}`;
+      } else {
+        el.textContent = "—";
+      }
+    }
+  }
+
+  function renderSessionsTable() {
+    const tbody = $("session-tbody");
+    if (!tbody) return;
+
+    const statusFilter = $("filter-session-status") ? $("filter-session-status").value : "all";
+    const slotFilter = $("filter-session-slot") ? $("filter-session-slot").value : "all";
+
+    const filtered = sessionsList.filter((s) => {
+      if (statusFilter !== "all" && s.status !== statusFilter) return false;
+      if (slotFilter !== "all" && String(s.slot) !== slotFilter) return false;
+      return true;
+    });
+
+    if (filtered.length === 0) {
+      tbody.innerHTML = `<tr><td colspan="6" class="empty-state">Chưa có lượt đỗ xe phù hợp bộ lọc.</td></tr>`;
+      return;
+    }
+
+    tbody.innerHTML = filtered
+      .map((s) => {
+        const isParked = s.status === "parked";
+        const sec = liveElapsedSeconds(s);
+        const durText = isParked ? formatDurationVi(sec) : (s.duration_text || formatDurationVi(sec));
+        return `
+          <tr>
+            <td><span class="id-pill">${s.id}</span></td>
+            <td><strong>Ô ${s.slot}</strong></td>
+            <td>
+              <span class="status-pill ${isParked ? "status-parked" : "status-completed"}">
+                ${isParked ? "Đang đỗ" : "Đã rời đi"}
+              </span>
+            </td>
+            <td>${formatDateTime(s.arrived_at)}</td>
+            <td>${isParked ? "Đang giữ chỗ" : formatDateTime(s.left_at)}</td>
+            <td class="duration-cell" data-session-id="${s.id}">${durText}</td>
+          </tr>
+        `;
+      })
+      .join("");
+  }
+
+  function renderSessionSummary(summary) {
+    if (!summary) return;
+    if ($("sum-total")) $("sum-total").textContent = String(summary.total_sessions ?? 0);
+    if ($("sum-active")) $("sum-active").textContent = String(summary.active_count ?? 0);
+    if ($("sum-avg")) $("sum-avg").textContent = summary.avg_duration_text || "—";
+  }
+
+  async function refreshSessions() {
+    try {
+      const resp = await fetch("/api/sessions");
+      if (!resp.ok) return;
+      const data = await resp.json();
+      sessionsList = Array.isArray(data.sessions) ? data.sessions : [];
+      activeBySlot = data.active_by_slot || {};
+      renderSessionSummary(data.summary);
+      renderSlotTimers();
+      renderSessionsTable();
+    } catch {
+      // Ignore transient poll failure
+    }
   }
 
   function setBadge(badgeId, textId, statusClass, text) {
@@ -69,10 +184,16 @@
       // Record arrival/departure event when comparing against previous MQTT state
       if (recordEvents && lastSlotsPayload !== null && lastSlotsPayload[i] !== payload[i]) {
         const arrived = !isFree;
+        const prevActive = activeBySlot[String(i + 1)];
+        let msg = arrived ? `Xe vào Ô ${i + 1}` : `Xe rời Ô ${i + 1}`;
+        if (!arrived && prevActive) {
+          const held = formatDurationVi(liveElapsedSeconds(prevActive));
+          msg = `[${prevActive.id}] Xe rời Ô ${i + 1} — Giữ chỗ ${held}`;
+        }
         addEvent({
           slot: i + 1,
           action: arrived ? "arrived" : "left",
-          message: arrived ? `Xe vào Ô ${i + 1}` : `Xe rời Ô ${i + 1}`,
+          message: msg,
           timestamp: new Date().toISOString(),
         });
       }
@@ -168,6 +289,17 @@
     initial.event_log.forEach((e) => eventsHistory.push(e));
     renderEvents();
   }
+  if (Array.isArray(initial.sessions)) {
+    sessionsList = initial.sessions;
+  }
+  if (initial.active_sessions) {
+    activeBySlot = initial.active_sessions;
+  }
+  if (initial.session_summary) {
+    renderSessionSummary(initial.session_summary);
+  }
+  renderSlotTimers();
+  renderSessionsTable();
 
   // Connect directly to HiveMQ over WebSocket TLS for live slot states, ESP32 status, and alerts
   function initMqtt() {
@@ -203,7 +335,12 @@
     client.on("message", (topic, rawPayload) => {
       const text = rawPayload.toString("utf-8").trim();
       if (topic === topicSlots) {
+        const changed = lastSlotsPayload !== null && lastSlotsPayload !== text;
         renderSlots(text, true);
+        if (changed) {
+          // Immediately sync new vehicle IDs & final hold durations from backend
+          setTimeout(refreshSessions, 150);
+        }
       } else if (topic === topicStatus) {
         renderEsp32Status(text);
       } else if (topic === topicAlerts) {
@@ -249,6 +386,18 @@
 
       const scores = (data.scores || [0, 0, 0, 0]).map((s) => `${(s * 100).toFixed(1)}%`);
       $("slot-scores").textContent = scores.join(" / ");
+
+      if (Array.isArray(data.sessions)) {
+        sessionsList = data.sessions;
+      }
+      if (data.active_sessions) {
+        activeBySlot = data.active_sessions;
+      }
+      if (data.session_summary) {
+        renderSessionSummary(data.session_summary);
+      }
+      renderSlotTimers();
+      renderSessionsTable();
 
       const activeBox = $("active-alerts");
       const activeList = Array.isArray(data.active_alerts) ? data.active_alerts : [];
@@ -331,7 +480,33 @@
     renderEvents();
   });
 
+  if ($("filter-session-status")) {
+    $("filter-session-status").addEventListener("change", renderSessionsTable);
+  }
+  if ($("filter-session-slot")) {
+    $("filter-session-slot").addEventListener("change", renderSessionsTable);
+  }
+  if ($("btn-clear-sessions")) {
+    $("btn-clear-sessions").addEventListener("click", async () => {
+      try {
+        const resp = await fetch("/api/sessions/clear", { method: "POST" });
+        const data = await resp.json();
+        showToast(data.message || "Đã xóa lịch sử hoàn tất.", !resp.ok);
+        refreshSessions();
+      } catch {
+        showToast("Không thể xóa lịch sử lượt đỗ.", true);
+      }
+    });
+  }
+
   initMqtt();
   pollTelemetry();
   setInterval(pollTelemetry, 1500);
+  // Tick live hold timers every second for parked vehicles
+  setInterval(() => {
+    renderSlotTimers();
+    if (sessionsList.some((s) => s.status === "parked")) {
+      renderSessionsTable();
+    }
+  }, 1000);
 })();
