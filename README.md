@@ -22,7 +22,7 @@ Laptop (Python: OpenCV + Flask) ──► MQTT Broker (HiveMQ) ──► ESP32 �
 - **Camera**: Smartphone acting as a webcam (Iriun or DroidCam), mounted on a stand looking down at **45° or steeper**.
 - **Processing Unit**: Laptop without a GPU, running all computer vision tasks and the Flask web server.
 - **Microcontroller**: ESP32 dev board (tested with ESP32-S3-N16R8; use the `COM`/`UART` USB-C port because `GPIO 19` shares native `USB D-`), powered via USB (laptop, wall charger, or power bank).
-- **Slot Indicators**: 4 LEDs with 220–330Ω resistors connected to **GPIO 16, 17, 18, 19** (Slots 1–4), breadboard, and jumper wires.
+- **Slot Indicators**: 4 LEDs with 220–330Ω resistors connected to **GPIO 16, 17, 18, 8** (Slots 1–4; `GPIO 8` replaces `GPIO 19` on ESP32-S3-N16R8 to stay on the same header side and avoid native `USB D-`), breadboard, and jumper wires.
 - **Parking Lot Model**: Matte dark cardboard divided into 4 equal side-by-side slots, plus toy cars.
 - **Perspective Calibration**: 4 printed ArUco markers (`DICT_4X4_50`) with white borders placed outside the slots (ID 0: top-left, ID 1: top-right, ID 2: bottom-right, ID 3: bottom-left).
 
@@ -74,8 +74,8 @@ cp .env.example .env
 
 ### 3. Flash ESP32 Firmware
 
-1. Open [firmware/step1_blink_4leds/step1_blink_4leds.ino](firmware/step1_blink_4leds/step1_blink_4leds.ino) in Arduino IDE to verify your 4 LEDs on `GPIO 16–19`.
-2. Install the **PubSubClient** library, open [firmware/esp32_parking/esp32_parking.ino](firmware/esp32_parking/esp32_parking.ino), fill in your **2.4 GHz WiFi** credentials (keep `TOPIC_PREFIX` identical to `config/config.json`), and upload.
+1. Open [firmware/step1_blink_4leds/step1_blink_4leds.ino](firmware/step1_blink_4leds/step1_blink_4leds.ino) in Arduino IDE to verify your 4 LEDs on `GPIO 16, 17, 18, 8`.
+2. Install the **PubSubClient** library, copy `firmware/esp32_parking/secrets.h.example` to `firmware/esp32_parking/secrets.h` and fill in your **2.4 GHz WiFi** credentials, open [firmware/esp32_parking/esp32_parking.ino](firmware/esp32_parking/esp32_parking.ino) (keeping `TOPIC_PREFIX` identical to `config/config.json`), and upload.
 3. Test MQTT LED control:
    ```bash
    python scripts/test_mqtt_esp32.py

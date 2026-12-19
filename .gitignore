@@ -8,6 +8,7 @@ env/
 
 # Secrets & environment
 .env
+firmware/esp32_parking/secrets.h
 
 # Runtime generated data & large ML weights
 data/reference.jpg
