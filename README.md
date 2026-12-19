@@ -51,7 +51,28 @@ Laptop (Python: OpenCV + Flask) ──► MQTT Broker (HiveMQ) ──► ESP32 �
 pip install -r requirements.txt
 ```
 
-### 2. Flash ESP32 Firmware
+### 2. Database Setup (Local Docker PostgreSQL or Neon Cloud + Alembic)
+
+Copy `.env.example` to `.env`:
+
+```bash
+cp .env.example .env
+```
+
+- **Option A — Local PostgreSQL via Docker Compose (default when `DATABASE_URL` is unset)**:
+  ```bash
+  docker compose up -d db
+  alembic upgrade head
+  ```
+  *(Or run both DB and migration container together: `docker compose up -d db && docker compose run --rm migrate`)*
+- **Option B — Neon Cloud PostgreSQL**:
+  Uncomment `DATABASE_URL` in `.env` and paste your **direct** (non `-pooler`) Neon connection string (`postgresql://...?sslmode=require&channel_binding=require`), then run:
+  ```bash
+  alembic upgrade head
+  ```
+- **Offline fallback**: If neither Docker Postgres nor Neon is reachable, the app automatically falls back to a local SQLite file (`data/smart_parking_fallback.db`) when `AUTO_SQLITE_FALLBACK=true`.
+
+### 3. Flash ESP32 Firmware
 
 1. Open [firmware/step1_blink_4leds/step1_blink_4leds.ino](firmware/step1_blink_4leds/step1_blink_4leds.ino) in Arduino IDE to verify your 4 LEDs on `GPIO 16–19`.
 2. Install the **PubSubClient** library, open [firmware/esp32_parking/esp32_parking.ino](firmware/esp32_parking/esp32_parking.ino), fill in your **2.4 GHz WiFi** credentials (keep `TOPIC_PREFIX` identical to `config/config.json`), and upload.

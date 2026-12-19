@@ -34,6 +34,10 @@
         <span class="dot"></span>
         <span>ArUco: <strong id="aruco-state-text">--</strong></span>
       </div>
+      <div class="badge {{ 'badge-warn' if initial.database.is_fallback else 'badge-online' }}" id="badge-db">
+        <span class="dot"></span>
+        <span>DB: <strong id="db-state-text">{{ initial.database.backend }}</strong></span>
+      </div>
     </div>
   </header>
 
@@ -161,12 +165,13 @@
         <div class="card-header session-header">
           <div>
             <h2>Quản lý lượt đỗ xe theo ID &amp; Thời gian giữ chỗ</h2>
-            <p class="subtitle">Tự động cấp mã ID, lưu giờ đến/rời đi và thời lượng giữ chỗ vào <code>data/parking_sessions.json</code></p>
+            <p class="subtitle">Lưu trực tiếp vào CSDL (<code id="db-subtitle">{{ initial.database.backend }}</code>) • Tự dừng tính giờ khi tắt hệ thống hoặc mất camera quá hạn</p>
           </div>
           <div class="session-actions">
             <select id="filter-session-status" class="select-input">
               <option value="all">Tất cả trạng thái</option>
               <option value="parked">Đang đỗ</option>
+              <option value="paused">Tạm dừng (mất cam)</option>
               <option value="completed">Đã rời đi</option>
             </select>
             <select id="filter-session-slot" class="select-input">
@@ -206,11 +211,12 @@
                 <th>Thời gian đến</th>
                 <th>Thời gian rời đi</th>
                 <th>Thời gian giữ chỗ</th>
+                <th>Ghi chú / Lý do dừng</th>
               </tr>
             </thead>
             <tbody id="session-tbody">
               <tr>
-                <td colspan="6" class="empty-state">Chưa có lượt đỗ xe nào được lưu.</td>
+                <td colspan="7" class="empty-state">Chưa có lượt đỗ xe nào được lưu.</td>
               </tr>
             </tbody>
           </table>

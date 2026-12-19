@@ -518,10 +518,21 @@ body {
   border: 1px solid rgba(239, 68, 68, 0.5);
 }
 
+.status-paused {
+  background: var(--amber-bg);
+  color: #fde68a;
+  border: 1px solid rgba(245, 158, 11, 0.5);
+}
+
 .status-completed {
   background: var(--green-bg);
   color: #bbf7d0;
   border: 1px solid rgba(34, 197, 94, 0.45);
+}
+
+.note-cell {
+  font-size: 12.5px;
+  color: var(--muted);
 }
 
 .duration-cell {

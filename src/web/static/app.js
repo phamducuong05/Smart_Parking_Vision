@@ -67,7 +67,8 @@
     if (session.status !== "parked") return Number(session.duration_seconds) || 0;
     const arrivedMs = Date.parse(session.arrived_at);
     if (Number.isNaN(arrivedMs)) return Number(session.duration_seconds) || 0;
-    return Math.max(0, Math.floor((Date.now() - arrivedMs) / 1000));
+    const pausedSec = Number(session.paused_seconds) || 0;
+    return Math.max(0, Math.floor((Date.now() - arrivedMs) / 1000) - pausedSec);
   }
 
   function renderSlotTimers() {
@@ -77,6 +78,8 @@
       const active = activeBySlot[String(i + 1)];
       if (active && active.status === "parked") {
         el.textContent = `${active.id} • ${formatMmSs(liveElapsedSeconds(active))}`;
+      } else if (active && active.status === "paused") {
+        el.textContent = `${active.id} • Tạm dừng (${formatMmSs(active.duration_seconds)})`;
       } else {
         el.textContent = "—";
       }
@@ -97,27 +100,29 @@
     });
 
     if (filtered.length === 0) {
-      tbody.innerHTML = `<tr><td colspan="6" class="empty-state">Chưa có lượt đỗ xe phù hợp bộ lọc.</td></tr>`;
+      tbody.innerHTML = `<tr><td colspan="7" class="empty-state">Chưa có lượt đỗ xe phù hợp bộ lọc.</td></tr>`;
       return;
     }
 
     tbody.innerHTML = filtered
       .map((s) => {
         const isParked = s.status === "parked";
+        const isPaused = s.status === "paused";
         const sec = liveElapsedSeconds(s);
         const durText = isParked ? formatDurationVi(sec) : (s.duration_text || formatDurationVi(sec));
+        const pillCls = isParked ? "status-parked" : (isPaused ? "status-paused" : "status-completed");
+        const pillText = isParked ? "Đang đỗ" : (isPaused ? "Tạm dừng (mất cam)" : "Đã rời đi");
+        const leftText = isParked ? "Đang giữ chỗ" : (isPaused ? "Tạm dừng đồng hồ" : formatDateTime(s.left_at));
+        const noteText = s.end_reason_text || s.note || "—";
         return `
           <tr>
             <td><span class="id-pill">${s.id}</span></td>
             <td><strong>Ô ${s.slot}</strong></td>
-            <td>
-              <span class="status-pill ${isParked ? "status-parked" : "status-completed"}">
-                ${isParked ? "Đang đỗ" : "Đã rời đi"}
-              </span>
-            </td>
+            <td><span class="status-pill ${pillCls}">${pillText}</span></td>
             <td>${formatDateTime(s.arrived_at)}</td>
-            <td>${isParked ? "Đang giữ chỗ" : formatDateTime(s.left_at)}</td>
+            <td>${leftText}</td>
             <td class="duration-cell" data-session-id="${s.id}">${durText}</td>
+            <td class="note-cell">${noteText}</td>
           </tr>
         `;
       })
