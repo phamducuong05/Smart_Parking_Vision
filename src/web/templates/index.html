@@ -4,226 +4,291 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Bãi Đỗ Xe Thông Minh — Smart Parking Vision</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}" />
   <script src="https://unpkg.com/mqtt@5.10.1/dist/mqtt.min.js"></script>
 </head>
 <body>
+  <!-- TOP NAVIGATION & TELEMETRY STRIP -->
   <header class="topbar">
-    <div class="brand">
-      <div class="brand-icon">P</div>
-      <div>
-        <h1>Bãi Đỗ Xe Thông Minh</h1>
-        <p class="subtitle">Giám sát thời gian thực • Prefix MQTT: <code id="mqtt-prefix">{{ initial.mqtt.prefix }}</code></p>
+    <div class="topbar-inner">
+      <div class="brand">
+        <div class="brand-mark" aria-hidden="true">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <rect x="3" y="3" width="18" height="18" rx="3"></rect>
+            <path d="M9 17V7h4a3 3 0 0 1 0 6H9"></path>
+          </svg>
+        </div>
+        <div class="brand-copy">
+          <h1>Bãi Đỗ Xe Thông Minh</h1>
+          <span class="brand-meta">MQTT <code id="mqtt-prefix">{{ initial.mqtt.prefix }}</code></span>
+        </div>
       </div>
-    </div>
 
-    <div class="status-badges">
-      <div class="badge badge-offline" id="badge-esp32">
-        <span class="dot"></span>
-        <span>ESP32: <strong id="esp32-state-text">Ngoại tuyến</strong></span>
-      </div>
-      <div class="badge badge-warn" id="badge-mqtt">
-        <span class="dot"></span>
-        <span>MQTT: <strong id="mqtt-state-text">Đang kết nối...</strong></span>
-      </div>
-      <div class="badge badge-warn" id="badge-camera">
-        <span class="dot"></span>
-        <span>Camera: <strong id="camera-state-text">--</strong></span>
-      </div>
-      <div class="badge badge-warn" id="badge-aruco">
-        <span class="dot"></span>
-        <span>ArUco: <strong id="aruco-state-text">--</strong></span>
-      </div>
-      <div class="badge {{ 'badge-warn' if initial.database.is_fallback else 'badge-online' }}" id="badge-db">
-        <span class="dot"></span>
-        <span>DB: <strong id="db-state-text">{{ initial.database.backend }}</strong></span>
+      <div class="telemetry-strip" role="status" aria-label="Trạng thái kết nối hệ thống">
+        <div class="telemetry-item is-offline" id="badge-esp32">
+          <span class="status-dot"></span>
+          <span class="telemetry-key">ESP32</span>
+          <strong class="telemetry-val" id="esp32-state-text">Ngoại tuyến</strong>
+        </div>
+        <div class="telemetry-item is-warn" id="badge-mqtt">
+          <span class="status-dot"></span>
+          <span class="telemetry-key">MQTT</span>
+          <strong class="telemetry-val" id="mqtt-state-text">Đang nối</strong>
+        </div>
+        <div class="telemetry-item is-warn" id="badge-camera">
+          <span class="status-dot"></span>
+          <span class="telemetry-key">Camera</span>
+          <strong class="telemetry-val mono" id="camera-state-text">--</strong>
+        </div>
+        <div class="telemetry-item is-warn" id="badge-aruco">
+          <span class="status-dot"></span>
+          <span class="telemetry-key">ArUco</span>
+          <strong class="telemetry-val mono" id="aruco-state-text">--</strong>
+        </div>
+        <div class="telemetry-item {{ 'is-warn' if initial.database.is_fallback else 'is-online' }}" id="badge-db">
+          <span class="status-dot"></span>
+          <span class="telemetry-key">CSDL</span>
+          <strong class="telemetry-val" id="db-state-text">{{ initial.database.backend }}</strong>
+        </div>
       </div>
     </div>
   </header>
 
-  <main class="layout">
-    <!-- LEFT COLUMN: LIVE VIDEO & CONTROLS -->
-    <section class="col-left">
-      <div class="card">
-        <div class="card-header">
-          <h2>Camera trực tiếp</h2>
-          <div class="view-tabs">
-            <button class="btn btn-sm active" id="btn-view-warped" data-view="warped">Góc nhìn trên xuống</button>
-            <button class="btn btn-sm" id="btn-view-raw" data-view="raw">Camera gốc (ArUco)</button>
+  <div class="page-shell">
+    <!-- LIVE ACTIVE ALERTS BANNER (hidden when healthy) -->
+    <div class="active-alerts-bar hidden" id="active-alerts" role="alert"></div>
+
+    <!-- MAIN 2-COLUMN WORKSPACE -->
+    <main class="workspace">
+      <!-- LEFT COLUMN: LIVE MONITOR & CALIBRATION -->
+      <div class="stack">
+        <section class="panel">
+          <div class="panel-head">
+            <div class="panel-title-group">
+              <h2>Giám sát trực tiếp</h2>
+              <span class="subtle-tag" id="ref-status">{{ 'Đã có ảnh mẫu' if initial.detector.has_reference else 'Chưa chụp ảnh mẫu' }}</span>
+            </div>
+            <div class="segmented" role="tablist" aria-label="Chế độ xem camera">
+              <button class="seg-btn active" id="btn-view-warped" data-view="warped" type="button">Góc trên xuống</button>
+              <button class="seg-btn" id="btn-view-raw" data-view="raw" type="button">Camera gốc</button>
+            </div>
           </div>
+
+          <div class="video-stage">
+            <img id="video-stream" src="/video_feed?view=warped" alt="Video trực tiếp bãi đỗ xe" />
+          </div>
+
+          <!-- 4-CHANNEL SIGNAL METER -->
+          <div class="signal-strip" aria-label="Mức thay đổi pixel từng ô">
+            {% for i in range(4) %}
+            <div class="signal-cell">
+              <div class="signal-top">
+                <span class="signal-label">Ô {{ i + 1 }}</span>
+                <span class="signal-pct mono" id="score-pct-{{ i }}">0.0%</span>
+              </div>
+              <div class="signal-track">
+                <div class="signal-fill" id="score-bar-{{ i }}" style="width: 0%"></div>
+                <div class="signal-threshold" id="score-thresh-{{ i }}" style="left: {{ (initial.detector.occupied_ratio * 100) | round(0) | int }}%"></div>
+              </div>
+            </div>
+            {% endfor %}
+          </div>
+        </section>
+
+        <section class="panel">
+          <div class="panel-head">
+            <div class="panel-title-group">
+              <h2>Hiệu chỉnh nhận diện</h2>
+              <span class="subtle-tag">So sánh ảnh mẫu</span>
+            </div>
+            <button class="btn btn-primary" id="btn-capture-ref" type="button">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3z"></path>
+                <circle cx="12" cy="13" r="3"></circle>
+              </svg>
+              <span>Chụp ảnh mẫu bãi trống</span>
+            </button>
+          </div>
+
+          <div id="action-toast" class="inline-notice hidden"></div>
+
+          <div class="sliders-grid">
+            <label class="slider-field">
+              <div class="slider-meta">
+                <span>Độ lệch sáng pixel</span>
+                <strong class="mono" id="val-diff">{{ initial.detector.diff_threshold }}</strong>
+              </div>
+              <input type="range" id="slider-diff" min="10" max="100" step="1" value="{{ initial.detector.diff_threshold }}" />
+            </label>
+
+            <label class="slider-field">
+              <div class="slider-meta">
+                <span>Ngưỡng tỷ lệ có xe</span>
+                <strong class="mono" id="val-ratio">{{ (initial.detector.occupied_ratio * 100) | round(0) | int }}%</strong>
+              </div>
+              <input type="range" id="slider-ratio" min="5" max="50" step="1" value="{{ (initial.detector.occupied_ratio * 100) | round(0) | int }}" />
+            </label>
+
+            <label class="slider-field">
+              <div class="slider-meta">
+                <span>Chống nhiễu (debounce)</span>
+                <strong class="mono" id="val-debounce">{{ initial.detector.debounce_seconds }}s</strong>
+              </div>
+              <input type="range" id="slider-debounce" min="0.4" max="3.0" step="0.1" value="{{ initial.detector.debounce_seconds }}" />
+            </label>
+          </div>
+
+          <div class="panel-foot">
+            <p class="foot-hint">Dọn trống cả 4 ô trước khi chụp ảnh mẫu. Vạch nhỏ trên thanh đo là ngưỡng nhận diện.</p>
+            <button class="btn btn-outline" id="btn-save-config" type="button">Lưu cấu hình</button>
+          </div>
+        </section>
+      </div>
+
+      <!-- RIGHT COLUMN: ARCHITECTURAL LOT SCHEMATIC & ACTIVITY TABS -->
+      <div class="stack">
+        <section class="panel">
+          <div class="panel-head">
+            <h2>Sơ đồ bãi đỗ</h2>
+            <div class="availability-chip" id="free-counter">
+              <strong class="mono" id="free-count">{{ initial.free_count }}</strong>
+              <span>/ 4 chỗ trống</span>
+            </div>
+          </div>
+
+          <div class="lot-floor" id="lot-diagram">
+            {% for i in range(4) %}
+            <div class="bay is-free" id="slot-card-{{ i }}">
+              <div class="bay-head">
+                <span class="bay-num mono">0{{ i + 1 }}</span>
+                <span class="led-indicator" id="slot-led-{{ i }}" title="Trạng thái đèn LED trên ESP32">
+                  <span class="led-bulb"></span>
+                  <span class="led-label">LED</span>
+                </span>
+              </div>
+
+              <div class="bay-body">
+                <div class="car-silhouette" aria-hidden="true">
+                  <svg viewBox="0 0 64 112" fill="none" xmlns="http://www.w3.org/2000/svg">
+                    <rect x="10" y="6" width="44" height="100" rx="14" stroke="currentColor" stroke-width="2.4" fill="currentColor" fill-opacity="0.1"/>
+                    <path d="M16 32C16 26 22 22 32 22C42 22 48 26 48 32L46 44H18L16 32Z" fill="currentColor" fill-opacity="0.22"/>
+                    <path d="M18 76H46L48 86C48 91 42 94 32 94C22 94 16 91 16 86L18 76Z" fill="currentColor" fill-opacity="0.18"/>
+                    <rect x="19" y="47" width="26" height="26" rx="4" stroke="currentColor" stroke-width="1.6" stroke-opacity="0.5"/>
+                  </svg>
+                </div>
+                <span class="bay-empty-mark">Trống</span>
+              </div>
+
+              <div class="bay-foot">
+                <span class="bay-state" id="slot-state-{{ i }}">Trống</span>
+                <span class="bay-timer mono" id="slot-timer-{{ i }}">—</span>
+              </div>
+            </div>
+            {% endfor %}
+          </div>
+        </section>
+
+        <section class="panel panel-feed">
+          <div class="panel-head">
+            <div class="segmented" role="tablist">
+              <button class="seg-btn active" id="tab-events" data-tab="events" type="button">Nhật ký vào / ra</button>
+              <button class="seg-btn" id="tab-alerts" data-tab="alerts" type="button">
+                <span>Cảnh báo</span>
+                <span class="count-pill hidden" id="alert-count-pill">0</span>
+              </button>
+            </div>
+            <button class="btn-link" id="btn-clear-feed" type="button">Xóa danh sách</button>
+          </div>
+
+          <div class="feed-body" id="pane-events">
+            <div class="feed-list" id="event-list">
+              <div class="empty-state">Chưa ghi nhận lượt xe vào/ra nào.</div>
+            </div>
+          </div>
+
+          <div class="feed-body hidden" id="pane-alerts">
+            <div class="feed-list" id="alert-list">
+              <div class="empty-state">Chưa có cảnh báo nào — hệ thống đang ổn định.</div>
+            </div>
+          </div>
+        </section>
+      </div>
+    </main>
+
+    <!-- FULL-WIDTH EDITORIAL TABLE: VEHICLE SESSIONS BY ID -->
+    <section class="panel panel-sessions">
+      <div class="panel-head sessions-head">
+        <div class="panel-title-group">
+          <h2>Quản lý lượt đỗ xe theo ID</h2>
+          <span class="subtle-tag">Lưu trên {{ initial.database.backend }} · Tự dừng khi tắt hệ thống hoặc mất cam quá 30s</span>
         </div>
 
-        <div class="video-wrap">
-          <img id="video-stream" src="/video_feed?view=warped" alt="Video trực tiếp bãi đỗ xe" />
-        </div>
-
-        <div class="metrics-bar">
-          <div class="metric-item">
-            <span class="metric-label">Bộ nhận diện</span>
-            <strong id="detector-mode">{{ initial.detector.type }}</strong>
-          </div>
-          <div class="metric-item">
-            <span class="metric-label">Trạng thái ảnh mẫu</span>
-            <strong id="ref-status">{{ 'Đã sẵn sàng' if initial.detector.has_reference else 'Chưa chụp' }}</strong>
-          </div>
-          <div class="metric-item">
-            <span class="metric-label">Ô 1 / Ô 2 / Ô 3 / Ô 4 (%)</span>
-            <strong id="slot-scores">0% / 0% / 0% / 0%</strong>
-          </div>
+        <div class="sessions-toolbar">
+          <select id="filter-session-status" class="field-select" aria-label="Lọc trạng thái">
+            <option value="all">Mọi trạng thái</option>
+            <option value="parked">Đang đỗ</option>
+            <option value="paused">Tạm dừng (mất cam)</option>
+            <option value="completed">Đã rời đi</option>
+          </select>
+          <select id="filter-session-slot" class="field-select" aria-label="Lọc theo ô">
+            <option value="all">Cả 4 ô</option>
+            <option value="1">Ô 1</option>
+            <option value="2">Ô 2</option>
+            <option value="3">Ô 3</option>
+            <option value="4">Ô 4</option>
+          </select>
+          <a href="/api/sessions/export" class="btn btn-outline" download="lich_su_do_xe.csv">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+              <polyline points="7 10 12 15 17 10"></polyline>
+              <line x1="12" y1="15" x2="12" y2="3"></line>
+            </svg>
+            <span>Xuất CSV</span>
+          </a>
+          <button class="btn btn-ghost" id="btn-clear-sessions" type="button">Xóa lượt đã xong</button>
         </div>
       </div>
 
-      <div class="card">
-        <div class="card-header">
-          <h2>Hiệu chỉnh &amp; Chụp ảnh mẫu (Phase 1)</h2>
-          <button class="btn btn-primary" id="btn-capture-ref">Chụp ảnh mẫu bãi trống</button>
+      <div class="kpi-strip">
+        <div class="kpi-item">
+          <span class="kpi-label">Tổng số lượt đỗ</span>
+          <strong class="kpi-value mono" id="sum-total">{{ initial.session_summary.total_sessions if initial.session_summary else 0 }}</strong>
         </div>
-
-        <div id="action-toast" class="toast hidden"></div>
-
-        <div class="controls-grid">
-          <label class="control">
-            <div class="control-head">
-              <span>Ngưỡng chênh lệch sáng (diff_threshold)</span>
-              <strong id="val-diff">{{ initial.detector.diff_threshold }}</strong>
-            </div>
-            <input type="range" id="slider-diff" min="10" max="100" step="1" value="{{ initial.detector.diff_threshold }}" />
-          </label>
-
-          <label class="control">
-            <div class="control-head">
-              <span>Tỷ lệ pixel có xe (occupied_ratio)</span>
-              <strong id="val-ratio">{{ (initial.detector.occupied_ratio * 100) | round(0) | int }}%</strong>
-            </div>
-            <input type="range" id="slider-ratio" min="5" max="50" step="1" value="{{ (initial.detector.occupied_ratio * 100) | round(0) | int }}" />
-          </label>
-
-          <label class="control">
-            <div class="control-head">
-              <span>Thời gian chống nhiễu (debounce)</span>
-              <strong id="val-debounce">{{ initial.detector.debounce_seconds }}s</strong>
-            </div>
-            <input type="range" id="slider-debounce" min="0.4" max="3.0" step="0.1" value="{{ initial.detector.debounce_seconds }}" />
-          </label>
+        <div class="kpi-item">
+          <span class="kpi-label">Xe đang giữ chỗ</span>
+          <strong class="kpi-value mono is-accent" id="sum-active">{{ initial.session_summary.active_count if initial.session_summary else 0 }}</strong>
         </div>
-
-        <div class="card-footer">
-          <span class="hint">Mẹo: Dọn sạch xe khỏi 4 ô rồi bấm "Chụp ảnh mẫu bãi trống" để nhận diện chính xác nhất.</span>
-          <button class="btn btn-secondary" id="btn-save-config">Lưu thông số</button>
+        <div class="kpi-item">
+          <span class="kpi-label">Thời gian giữ chỗ trung bình</span>
+          <strong class="kpi-value mono" id="sum-avg">{{ initial.session_summary.avg_duration_text if initial.session_summary else '—' }}</strong>
         </div>
+      </div>
+
+      <div class="table-container">
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th>Mã ID</th>
+              <th>Ô đỗ</th>
+              <th>Trạng thái</th>
+              <th>Thời gian đến</th>
+              <th>Thời gian rời đi</th>
+              <th>Thời gian giữ chỗ</th>
+              <th>Lý do kết thúc</th>
+            </tr>
+          </thead>
+          <tbody id="session-tbody">
+            <tr>
+              <td colspan="7" class="empty-state">Chưa có lượt đỗ xe nào được lưu.</td>
+            </tr>
+          </tbody>
+        </table>
       </div>
     </section>
-
-    <!-- RIGHT COLUMN: LOT DIAGRAM, ALERTS, EVENT LOG -->
-    <section class="col-right">
-      <div class="card">
-        <div class="card-header">
-          <h2>Sơ đồ bãi đỗ (4 ô)</h2>
-          <div class="free-counter" id="free-counter">
-            Còn trống: <strong id="free-count">{{ initial.free_count }}</strong> / 4
-          </div>
-        </div>
-
-        <div class="lot-diagram" id="lot-diagram">
-          {% for i in range(4) %}
-          <div class="slot-card slot-free" id="slot-card-{{ i }}">
-            <div class="slot-title">Ô {{ i + 1 }}</div>
-            <div class="slot-icon" id="slot-icon-{{ i }}">✓</div>
-            <div class="slot-state" id="slot-state-{{ i }}">Trống</div>
-            <div class="slot-led" id="slot-led-{{ i }}">LED: BẬT</div>
-            <div class="slot-timer" id="slot-timer-{{ i }}">—</div>
-          </div>
-          {% endfor %}
-        </div>
-      </div>
-
-      <div class="card">
-        <div class="card-header">
-          <h2>Cảnh báo thời gian thực</h2>
-          <button class="btn btn-sm" id="btn-clear-alerts">Xóa lịch sử</button>
-        </div>
-        <div class="active-alerts hidden" id="active-alerts"></div>
-        <div class="alert-list" id="alert-list">
-          <div class="empty-state">Chưa có cảnh báo nào — hệ thống đang ổn định.</div>
-        </div>
-      </div>
-
-      <div class="card">
-        <div class="card-header">
-          <h2>Nhật ký xe vào / ra</h2>
-          <button class="btn btn-sm" id="btn-clear-events">Xóa nhật ký</button>
-        </div>
-        <div class="event-list" id="event-list">
-          <div class="empty-state">Chưa ghi nhận lượt xe vào/ra nào.</div>
-        </div>
-      </div>
-    </section>
-
-    <!-- FULL-WIDTH SECTION: PARKING SESSIONS MANAGEMENT (ID & HOLD DURATION) -->
-    <section class="col-full">
-      <div class="card">
-        <div class="card-header session-header">
-          <div>
-            <h2>Quản lý lượt đỗ xe theo ID &amp; Thời gian giữ chỗ</h2>
-            <p class="subtitle">Lưu trực tiếp vào CSDL (<code id="db-subtitle">{{ initial.database.backend }}</code>) • Tự dừng tính giờ khi tắt hệ thống hoặc mất camera quá hạn</p>
-          </div>
-          <div class="session-actions">
-            <select id="filter-session-status" class="select-input">
-              <option value="all">Tất cả trạng thái</option>
-              <option value="parked">Đang đỗ</option>
-              <option value="paused">Tạm dừng (mất cam)</option>
-              <option value="completed">Đã rời đi</option>
-            </select>
-            <select id="filter-session-slot" class="select-input">
-              <option value="all">Tất cả 4 ô</option>
-              <option value="1">Ô 1</option>
-              <option value="2">Ô 2</option>
-              <option value="3">Ô 3</option>
-              <option value="4">Ô 4</option>
-            </select>
-            <a href="/api/sessions/export" class="btn btn-sm btn-secondary" download="lich_su_do_xe.csv">Xuất Excel (CSV)</a>
-            <button class="btn btn-sm" id="btn-clear-sessions">Xóa lịch sử đã xong</button>
-          </div>
-        </div>
-
-        <div class="summary-grid">
-          <div class="summary-box">
-            <span class="summary-label">Tổng số lượt đỗ</span>
-            <strong class="summary-val" id="sum-total">{{ initial.session_summary.total_sessions if initial.session_summary else 0 }}</strong>
-          </div>
-          <div class="summary-box">
-            <span class="summary-label">Xe đang giữ chỗ</span>
-            <strong class="summary-val summary-active" id="sum-active">{{ initial.session_summary.active_count if initial.session_summary else 0 }}</strong>
-          </div>
-          <div class="summary-box">
-            <span class="summary-label">Thời gian giữ chỗ trung bình</span>
-            <strong class="summary-val" id="sum-avg">{{ initial.session_summary.avg_duration_text if initial.session_summary else '—' }}</strong>
-          </div>
-        </div>
-
-        <div class="table-wrap">
-          <table class="session-table">
-            <thead>
-              <tr>
-                <th>Mã ID</th>
-                <th>Vị trí</th>
-                <th>Trạng thái</th>
-                <th>Thời gian đến</th>
-                <th>Thời gian rời đi</th>
-                <th>Thời gian giữ chỗ</th>
-                <th>Ghi chú / Lý do dừng</th>
-              </tr>
-            </thead>
-            <tbody id="session-tbody">
-              <tr>
-                <td colspan="7" class="empty-state">Chưa có lượt đỗ xe nào được lưu.</td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
-      </div>
-    </section>
-  </main>
+  </div>
 
   <script>
     window.INITIAL_STATE = {{ initial | tojson }};

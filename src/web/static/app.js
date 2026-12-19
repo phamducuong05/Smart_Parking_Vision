@@ -12,17 +12,26 @@
     lot_full: "Bãi đỗ đã đầy",
     camera_lost: "Mất tín hiệu camera",
     markers_missing: "Thiếu mã ArUco",
-    car_straddling: "Xe đỗ đè 2 ô",
+    car_straddling: "Xe đỗ đè lên 2 ô",
   };
 
   let lastSlotsPayload = null;
+  let currentOccupiedRatio = Number((initial.detector || {}).occupied_ratio) || 0.14;
+  let activeTab = "events";
   const alertsHistory = [];
   const eventsHistory = [];
   let sessionsList = [];
   let activeBySlot = {};
 
-  // DOM helpers
   const $ = (id) => document.getElementById(id);
+
+  function escapeHtml(text) {
+    return String(text ?? "")
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;");
+  }
 
   function formatTime(isoStr) {
     if (!isoStr) {
@@ -39,7 +48,7 @@
     if (Number.isNaN(d.getTime())) return String(isoStr);
     const time = d.toLocaleTimeString("vi-VN", { hour12: false });
     const date = d.toLocaleDateString("vi-VN");
-    return `${time} (${date})`;
+    return `${time} · ${date}`;
   }
 
   function formatDurationVi(totalSeconds) {
@@ -71,100 +80,45 @@
     return Math.max(0, Math.floor((Date.now() - arrivedMs) / 1000) - pausedSec);
   }
 
-  function renderSlotTimers() {
-    for (let i = 0; i < 4; i++) {
-      const el = $(`slot-timer-${i}`);
-      if (!el) continue;
-      const active = activeBySlot[String(i + 1)];
-      if (active && active.status === "parked") {
-        el.textContent = `${active.id} • ${formatMmSs(liveElapsedSeconds(active))}`;
-      } else if (active && active.status === "paused") {
-        el.textContent = `${active.id} • Tạm dừng (${formatMmSs(active.duration_seconds)})`;
-      } else {
-        el.textContent = "—";
-      }
-    }
-  }
-
-  function renderSessionsTable() {
-    const tbody = $("session-tbody");
-    if (!tbody) return;
-
-    const statusFilter = $("filter-session-status") ? $("filter-session-status").value : "all";
-    const slotFilter = $("filter-session-slot") ? $("filter-session-slot").value : "all";
-
-    const filtered = sessionsList.filter((s) => {
-      if (statusFilter !== "all" && s.status !== statusFilter) return false;
-      if (slotFilter !== "all" && String(s.slot) !== slotFilter) return false;
-      return true;
-    });
-
-    if (filtered.length === 0) {
-      tbody.innerHTML = `<tr><td colspan="7" class="empty-state">Chưa có lượt đỗ xe phù hợp bộ lọc.</td></tr>`;
-      return;
-    }
-
-    tbody.innerHTML = filtered
-      .map((s) => {
-        const isParked = s.status === "parked";
-        const isPaused = s.status === "paused";
-        const sec = liveElapsedSeconds(s);
-        const durText = isParked ? formatDurationVi(sec) : (s.duration_text || formatDurationVi(sec));
-        const pillCls = isParked ? "status-parked" : (isPaused ? "status-paused" : "status-completed");
-        const pillText = isParked ? "Đang đỗ" : (isPaused ? "Tạm dừng (mất cam)" : "Đã rời đi");
-        const leftText = isParked ? "Đang giữ chỗ" : (isPaused ? "Tạm dừng đồng hồ" : formatDateTime(s.left_at));
-        const noteText = s.end_reason_text || s.note || "—";
-        return `
-          <tr>
-            <td><span class="id-pill">${s.id}</span></td>
-            <td><strong>Ô ${s.slot}</strong></td>
-            <td><span class="status-pill ${pillCls}">${pillText}</span></td>
-            <td>${formatDateTime(s.arrived_at)}</td>
-            <td>${leftText}</td>
-            <td class="duration-cell" data-session-id="${s.id}">${durText}</td>
-            <td class="note-cell">${noteText}</td>
-          </tr>
-        `;
-      })
-      .join("");
-  }
-
-  function renderSessionSummary(summary) {
-    if (!summary) return;
-    if ($("sum-total")) $("sum-total").textContent = String(summary.total_sessions ?? 0);
-    if ($("sum-active")) $("sum-active").textContent = String(summary.active_count ?? 0);
-    if ($("sum-avg")) $("sum-avg").textContent = summary.avg_duration_text || "—";
-  }
-
-  async function refreshSessions() {
-    try {
-      const resp = await fetch("/api/sessions");
-      if (!resp.ok) return;
-      const data = await resp.json();
-      sessionsList = Array.isArray(data.sessions) ? data.sessions : [];
-      activeBySlot = data.active_by_slot || {};
-      renderSessionSummary(data.summary);
-      renderSlotTimers();
-      renderSessionsTable();
-    } catch {
-      // Ignore transient poll failure
-    }
-  }
-
-  function setBadge(badgeId, textId, statusClass, text) {
-    const badge = $(badgeId);
+  function setTelemetry(itemId, textId, statusClass, text) {
+    const item = $(itemId);
     const label = $(textId);
-    if (!badge || !label) return;
-    badge.className = `badge ${statusClass}`;
+    if (!item || !label) return;
+    item.className = `telemetry-item ${statusClass}`;
     label.textContent = text;
   }
 
-  function showToast(message, isError = false) {
-    const toast = $("action-toast");
-    if (!toast) return;
-    toast.textContent = message;
-    toast.className = isError ? "toast error" : "toast";
-    setTimeout(() => toast.classList.add("hidden"), 4500);
+  function showNotice(message, isError = false) {
+    const box = $("action-toast");
+    if (!box) return;
+    box.textContent = message;
+    box.className = isError ? "inline-notice is-error" : "inline-notice";
+    setTimeout(() => box.classList.add("hidden"), 4500);
+  }
+
+  function renderSlotTimers() {
+    for (let i = 0; i < 4; i++) {
+      const card = $(`slot-card-${i}`);
+      const timerEl = $(`slot-timer-${i}`);
+      const stateEl = $(`slot-state-${i}`);
+      if (!card || !timerEl) continue;
+
+      const active = activeBySlot[String(i + 1)];
+      if (active && active.status === "paused") {
+        card.className = "bay is-paused";
+        if (stateEl) stateEl.textContent = "Tạm dừng";
+        timerEl.textContent = `${active.id} · ${formatMmSs(active.duration_seconds)}`;
+      } else if (active && active.status === "parked") {
+        card.className = "bay is-occupied";
+        if (stateEl) stateEl.textContent = "Có xe";
+        timerEl.textContent = `${active.id} · ${formatMmSs(liveElapsedSeconds(active))}`;
+      } else {
+        const isFree = !lastSlotsPayload || lastSlotsPayload[i] === "1";
+        card.className = `bay ${isFree ? "is-free" : "is-occupied"}`;
+        if (stateEl) stateEl.textContent = isFree ? "Trống" : "Có xe";
+        timerEl.textContent = "—";
+      }
+    }
   }
 
   function renderSlots(payload, recordEvents = true) {
@@ -176,24 +130,29 @@
       if (isFree) freeCount++;
 
       const card = $(`slot-card-${i}`);
-      const icon = $(`slot-icon-${i}`);
       const state = $(`slot-state-${i}`);
       const led = $(`slot-led-${i}`);
       if (!card) continue;
 
-      card.className = `slot-card ${isFree ? "slot-free" : "slot-occupied"}`;
-      icon.textContent = isFree ? "✓" : "🚗";
-      state.textContent = isFree ? "Trống" : "Có xe";
-      led.textContent = isFree ? "LED: BẬT" : "LED: TẮT";
+      const active = activeBySlot[String(i + 1)];
+      if (!isFree && active && active.status === "paused") {
+        card.className = "bay is-paused";
+        if (state) state.textContent = "Tạm dừng";
+      } else {
+        card.className = `bay ${isFree ? "is-free" : "is-occupied"}`;
+        if (state) state.textContent = isFree ? "Trống" : "Có xe";
+      }
+      if (led) {
+        led.title = isFree ? "LED trên ESP32: Đang BẬT (Trống)" : "LED trên ESP32: Đang TẮT (Có xe)";
+      }
 
-      // Record arrival/departure event when comparing against previous MQTT state
       if (recordEvents && lastSlotsPayload !== null && lastSlotsPayload[i] !== payload[i]) {
         const arrived = !isFree;
         const prevActive = activeBySlot[String(i + 1)];
         let msg = arrived ? `Xe vào Ô ${i + 1}` : `Xe rời Ô ${i + 1}`;
         if (!arrived && prevActive) {
           const held = formatDurationVi(liveElapsedSeconds(prevActive));
-          msg = `[${prevActive.id}] Xe rời Ô ${i + 1} — Giữ chỗ ${held}`;
+          msg = `[${prevActive.id}] Xe rời Ô ${i + 1} · Giữ chỗ ${held}`;
         }
         addEvent({
           slot: i + 1,
@@ -205,16 +164,45 @@
     }
 
     lastSlotsPayload = payload;
-    $("free-count").textContent = String(freeCount);
-    const counter = $("free-counter");
-    if (counter) {
-      counter.className = freeCount === 0 ? "free-counter full" : "free-counter";
+    if ($("free-count")) $("free-count").textContent = String(freeCount);
+    const chip = $("free-counter");
+    if (chip) {
+      chip.className = freeCount === 0 ? "availability-chip is-full" : "availability-chip";
+    }
+  }
+
+  function renderSignalBars(scores) {
+    const threshPct = Math.min(100, Math.max(5, Math.round(currentOccupiedRatio * 100)));
+    for (let i = 0; i < 4; i++) {
+      const ratio = Number(scores[i] || 0);
+      const pct = Math.min(100, Math.max(0, ratio * 100));
+      const pctEl = $(`score-pct-${i}`);
+      const barEl = $(`score-bar-${i}`);
+      const threshEl = $(`score-thresh-${i}`);
+      if (pctEl) pctEl.textContent = `${pct.toFixed(1)}%`;
+      if (barEl) {
+        barEl.style.width = `${pct.toFixed(1)}%`;
+        barEl.className = ratio >= currentOccupiedRatio ? "signal-fill is-hot" : "signal-fill";
+      }
+      if (threshEl) threshEl.style.left = `${threshPct}%`;
+    }
+  }
+
+  function updateAlertBadge() {
+    const pill = $("alert-count-pill");
+    if (!pill) return;
+    if (alertsHistory.length === 0) {
+      pill.classList.add("hidden");
+    } else {
+      pill.classList.remove("hidden");
+      pill.textContent = String(alertsHistory.length);
     }
   }
 
   function addAlert(alert) {
     alertsHistory.unshift(alert);
     if (alertsHistory.length > 40) alertsHistory.pop();
+    updateAlertBadge();
     renderAlerts();
   }
 
@@ -230,12 +218,15 @@
         const danger = a.type === "lot_full" || a.type === "camera_lost";
         const title = ALERT_LABELS[a.type] || a.type;
         return `
-          <div class="alert-item ${danger ? "danger" : ""}">
-            <div>
-              <span class="alert-type">${title}</span>
-              <span>${a.message || ""}</span>
+          <div class="feed-row">
+            <div class="feed-main">
+              <span class="feed-dot ${danger ? "is-danger" : "is-warn"}"></span>
+              <div>
+                <span class="feed-title">${escapeHtml(title)}</span>
+                <span class="feed-desc">${escapeHtml(a.message || "")}</span>
+              </div>
             </div>
-            <span class="item-time">${formatTime(a.timestamp)}</span>
+            <span class="feed-time">${formatTime(a.timestamp)}</span>
           </div>
         `;
       })
@@ -257,29 +248,96 @@
     }
     container.innerHTML = eventsHistory
       .map((ev) => {
-        const cls = ev.action === "arrived" ? "event-arrived" : "event-left";
-        const icon = ev.action === "arrived" ? "↘" : "↗";
+        const dotCls = ev.action === "arrived" ? "is-arrived" : "is-left";
         return `
-          <div class="event-item ${cls}">
-            <span><strong>${icon}</strong> ${ev.message}</span>
-            <span class="item-time">${formatTime(ev.timestamp)}</span>
+          <div class="feed-row">
+            <div class="feed-main">
+              <span class="feed-dot ${dotCls}"></span>
+              <span class="feed-title">${escapeHtml(ev.message)}</span>
+            </div>
+            <span class="feed-time">${formatTime(ev.timestamp)}</span>
           </div>
         `;
       })
       .join("");
   }
 
+  function renderSessionsTable() {
+    const tbody = $("session-tbody");
+    if (!tbody) return;
+
+    const statusFilter = $("filter-session-status") ? $("filter-session-status").value : "all";
+    const slotFilter = $("filter-session-slot") ? $("filter-session-slot").value : "all";
+
+    const filtered = sessionsList.filter((s) => {
+      if (statusFilter !== "all" && s.status !== statusFilter) return false;
+      if (slotFilter !== "all" && String(s.slot) !== slotFilter) return false;
+      return true;
+    });
+
+    if (filtered.length === 0) {
+      tbody.innerHTML = `<tr><td colspan="7" class="empty-state">Chưa có lượt đỗ xe nào phù hợp bộ lọc.</td></tr>`;
+      return;
+    }
+
+    tbody.innerHTML = filtered
+      .map((s) => {
+        const isParked = s.status === "parked";
+        const isPaused = s.status === "paused";
+        const sec = liveElapsedSeconds(s);
+        const durText = isParked ? formatDurationVi(sec) : (s.duration_text || formatDurationVi(sec));
+        const tagCls = isParked ? "is-parked" : (isPaused ? "is-paused" : "is-completed");
+        const tagText = isParked ? "Đang đỗ" : (isPaused ? "Tạm dừng" : "Đã rời đi");
+        const leftText = isParked ? "Đang giữ chỗ" : (isPaused ? "Tạm dừng đồng hồ" : formatDateTime(s.left_at));
+        const reasonText = s.end_reason_text || s.note || "—";
+        return `
+          <tr>
+            <td><span class="id-tag">${escapeHtml(s.id)}</span></td>
+            <td><strong>Ô ${escapeHtml(s.slot)}</strong></td>
+            <td><span class="state-tag ${tagCls}">${tagText}</span></td>
+            <td class="mono">${formatDateTime(s.arrived_at)}</td>
+            <td class="mono">${leftText}</td>
+            <td class="duration-val">${durText}</td>
+            <td class="reason-val">${escapeHtml(reasonText)}</td>
+          </tr>
+        `;
+      })
+      .join("");
+  }
+
+  function renderSessionSummary(summary) {
+    if (!summary) return;
+    if ($("sum-total")) $("sum-total").textContent = String(summary.total_sessions ?? 0);
+    if ($("sum-active")) $("sum-active").textContent = String(summary.active_count ?? 0);
+    if ($("sum-avg")) $("sum-avg").textContent = summary.avg_duration_text || "—";
+  }
+
   function renderEsp32Status(stateStr) {
     const online = String(stateStr).trim().toLowerCase() === "online";
-    setBadge(
+    setTelemetry(
       "badge-esp32",
       "esp32-state-text",
-      online ? "badge-online" : "badge-offline",
+      online ? "is-online" : "is-offline",
       online ? "Trực tuyến" : "Ngoại tuyến"
     );
   }
 
-  // Hydrate initial state from server snapshot before live MQTT messages arrive
+  async function refreshSessions() {
+    try {
+      const resp = await fetch("/api/sessions");
+      if (!resp.ok) return;
+      const data = await resp.json();
+      sessionsList = Array.isArray(data.sessions) ? data.sessions : [];
+      activeBySlot = data.active_by_slot || {};
+      renderSessionSummary(data.summary);
+      renderSlotTimers();
+      renderSessionsTable();
+    } catch {
+      // Ignore transient poll errors
+    }
+  }
+
+  // Hydrate initial server snapshot
   if (initial.slots_payload) {
     renderSlots(initial.slots_payload, false);
   }
@@ -288,6 +346,7 @@
   }
   if (Array.isArray(initial.alert_history)) {
     initial.alert_history.forEach((a) => alertsHistory.push(a));
+    updateAlertBadge();
     renderAlerts();
   }
   if (Array.isArray(initial.event_log)) {
@@ -303,13 +362,14 @@
   if (initial.session_summary) {
     renderSessionSummary(initial.session_summary);
   }
+  renderSignalBars(initial.scores || [0, 0, 0, 0]);
   renderSlotTimers();
   renderSessionsTable();
 
-  // Connect directly to HiveMQ over WebSocket TLS for live slot states, ESP32 status, and alerts
+  // Direct MQTT over WSS for live slot states, ESP32 status, and alerts
   function initMqtt() {
     if (typeof window.mqtt === "undefined") {
-      setBadge("badge-mqtt", "mqtt-state-text", "badge-offline", "Lỗi tải mqtt.js");
+      setTelemetry("badge-mqtt", "mqtt-state-text", "is-offline", "Lỗi mqtt.js");
       return;
     }
 
@@ -321,20 +381,20 @@
     });
 
     client.on("connect", () => {
-      setBadge("badge-mqtt", "mqtt-state-text", "badge-online", "Đã kết nối");
+      setTelemetry("badge-mqtt", "mqtt-state-text", "is-online", "Đã kết nối");
       client.subscribe([topicSlots, topicStatus, topicAlerts], { qos: 0 });
     });
 
     client.on("reconnect", () => {
-      setBadge("badge-mqtt", "mqtt-state-text", "badge-warn", "Đang kết nối lại...");
+      setTelemetry("badge-mqtt", "mqtt-state-text", "is-warn", "Đang nối lại");
     });
 
     client.on("close", () => {
-      setBadge("badge-mqtt", "mqtt-state-text", "badge-offline", "Mất kết nối");
+      setTelemetry("badge-mqtt", "mqtt-state-text", "is-offline", "Mất kết nối");
     });
 
     client.on("error", () => {
-      setBadge("badge-mqtt", "mqtt-state-text", "badge-offline", "Lỗi kết nối");
+      setTelemetry("badge-mqtt", "mqtt-state-text", "is-offline", "Lỗi kết nối");
     });
 
     client.on("message", (topic, rawPayload) => {
@@ -343,15 +403,13 @@
         const changed = lastSlotsPayload !== null && lastSlotsPayload !== text;
         renderSlots(text, true);
         if (changed) {
-          // Immediately sync new vehicle IDs & final hold durations from backend
           setTimeout(refreshSessions, 150);
         }
       } else if (topic === topicStatus) {
         renderEsp32Status(text);
       } else if (topic === topicAlerts) {
         try {
-          const alert = JSON.parse(text);
-          addAlert(alert);
+          addAlert(JSON.parse(text));
         } catch {
           addAlert({ type: "alert", message: text, timestamp: new Date().toISOString() });
         }
@@ -359,7 +417,6 @@
     });
   }
 
-  // Poll lightweight local telemetry (camera FPS, ArUco count, per-slot % diff)
   async function pollTelemetry() {
     try {
       const resp = await fetch("/api/status");
@@ -367,28 +424,29 @@
       const data = await resp.json();
 
       const cam = data.camera || {};
-      setBadge(
+      setTelemetry(
         "badge-camera",
         "camera-state-text",
-        cam.connected ? "badge-online" : "badge-offline",
+        cam.connected ? "is-online" : "is-offline",
         cam.connected ? `${cam.fps} FPS` : "Mất tín hiệu"
       );
 
       const aruco = data.aruco || {};
       const foundLen = (aruco.found_ids || []).length;
-      setBadge(
+      setTelemetry(
         "badge-aruco",
         "aruco-state-text",
-        aruco.all_found ? "badge-online" : "badge-warn",
-        aruco.all_found ? "4/4 mã" : `${foundLen}/4 mã`
+        aruco.all_found ? "is-online" : "is-warn",
+        aruco.all_found ? "4/4" : `${foundLen}/4`
       );
 
       const det = data.detector || {};
-      $("detector-mode").textContent = "So sánh ảnh mẫu";
-      $("ref-status").textContent = det.has_reference ? "Đã sẵn sàng" : "Chưa chụp ảnh mẫu";
+      currentOccupiedRatio = Number(det.occupied_ratio) || currentOccupiedRatio;
+      if ($("ref-status")) {
+        $("ref-status").textContent = det.has_reference ? "Đã có ảnh mẫu" : "Chưa chụp ảnh mẫu";
+      }
 
-      const scores = (data.scores || [0, 0, 0, 0]).map((s) => `${(s * 100).toFixed(1)}%`);
-      $("slot-scores").textContent = scores.join(" / ");
+      renderSignalBars(data.scores || [0, 0, 0, 0]);
 
       if (Array.isArray(data.sessions)) {
         sessionsList = data.sessions;
@@ -411,23 +469,56 @@
         } else {
           activeBox.classList.remove("hidden");
           activeBox.innerHTML = activeList
-            .map((a) => `<div class="active-alert-banner">⚠ ${a.message || ALERT_LABELS[a.type] || a.type}</div>`)
+            .map((a) => {
+              const warn = a.type === "markers_missing" || a.type === "car_straddling";
+              return `
+                <div class="active-alert-row ${warn ? "is-warn" : ""}">
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3Z"></path>
+                    <line x1="12" y1="9" x2="12" y2="13"></line>
+                    <line x1="12" y1="17" x2="12.01" y2="17"></line>
+                  </svg>
+                  <span>${escapeHtml(a.message || ALERT_LABELS[a.type] || a.type)}</span>
+                </div>
+              `;
+            })
             .join("");
         }
       }
     } catch {
-      // Ignore transient poll failure
+      // Ignore transient poll errors
     }
   }
 
   // Video view switcher
-  document.querySelectorAll(".view-tabs .btn").forEach((btn) => {
+  document.querySelectorAll("[data-view]").forEach((btn) => {
     btn.addEventListener("click", () => {
-      document.querySelectorAll(".view-tabs .btn").forEach((b) => b.classList.remove("active"));
+      document.querySelectorAll("[data-view]").forEach((b) => b.classList.remove("active"));
       btn.classList.add("active");
-      const view = btn.dataset.view;
-      $("video-stream").src = `/video_feed?view=${view}&t=${Date.now()}`;
+      $("video-stream").src = `/video_feed?view=${btn.dataset.view}&t=${Date.now()}`;
     });
+  });
+
+  // Activity / Alerts segmented tabs
+  document.querySelectorAll("[data-tab]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      activeTab = btn.dataset.tab;
+      document.querySelectorAll("[data-tab]").forEach((b) => b.classList.remove("active"));
+      btn.classList.add("active");
+      $("pane-events").classList.toggle("hidden", activeTab !== "events");
+      $("pane-alerts").classList.toggle("hidden", activeTab !== "alerts");
+    });
+  });
+
+  $("btn-clear-feed").addEventListener("click", () => {
+    if (activeTab === "events") {
+      eventsHistory.length = 0;
+      renderEvents();
+    } else {
+      alertsHistory.length = 0;
+      updateAlertBadge();
+      renderAlerts();
+    }
   });
 
   // Capture empty-lot reference image
@@ -435,19 +526,25 @@
     try {
       const resp = await fetch("/api/capture_reference", { method: "POST" });
       const data = await resp.json();
-      showToast(data.message || "Hoàn tất", !resp.ok);
+      showNotice(data.message || "Hoàn tất", !resp.ok);
       pollTelemetry();
     } catch {
-      showToast("Không thể gửi yêu cầu chụp ảnh mẫu.", true);
+      showNotice("Không thể gửi yêu cầu chụp ảnh mẫu.", true);
     }
   });
 
-  // Sliders display update
+  // Sliders live readout
   $("slider-diff").addEventListener("input", (e) => {
     $("val-diff").textContent = e.target.value;
   });
   $("slider-ratio").addEventListener("input", (e) => {
-    $("val-ratio").textContent = `${e.target.value}%`;
+    const val = Number(e.target.value);
+    $("val-ratio").textContent = `${val}%`;
+    currentOccupiedRatio = val / 100.0;
+    for (let i = 0; i < 4; i++) {
+      const t = $(`score-thresh-${i}`);
+      if (t) t.style.left = `${val}%`;
+    }
   });
   $("slider-debounce").addEventListener("input", (e) => {
     $("val-debounce").textContent = `${Number(e.target.value).toFixed(1)}s`;
@@ -467,20 +564,10 @@
         body: JSON.stringify(payload),
       });
       const data = await resp.json();
-      showToast(data.message || "Đã lưu thông số!", !resp.ok);
+      showNotice(data.message || "Đã lưu cấu hình.", !resp.ok);
     } catch {
-      showToast("Lỗi khi lưu thông số.", true);
+      showNotice("Lỗi khi lưu cấu hình.", true);
     }
-  });
-
-  // Clear buttons
-  $("btn-clear-alerts").addEventListener("click", () => {
-    alertsHistory.length = 0;
-    renderAlerts();
-  });
-  $("btn-clear-events").addEventListener("click", () => {
-    eventsHistory.length = 0;
-    renderEvents();
   });
 
   if ($("filter-session-status")) {
@@ -494,10 +581,10 @@
       try {
         const resp = await fetch("/api/sessions/clear", { method: "POST" });
         const data = await resp.json();
-        showToast(data.message || "Đã xóa lịch sử hoàn tất.", !resp.ok);
+        showNotice(data.message || "Đã xóa lịch sử hoàn tất.", !resp.ok);
         refreshSessions();
       } catch {
-        showToast("Không thể xóa lịch sử lượt đỗ.", true);
+        showNotice("Không thể xóa lịch sử lượt đỗ.", true);
       }
     });
   }
@@ -505,7 +592,6 @@
   initMqtt();
   pollTelemetry();
   setInterval(pollTelemetry, 1500);
-  // Tick live hold timers every second for parked vehicles
   setInterval(() => {
     renderSlotTimers();
     if (sessionsList.some((s) => s.status === "parked")) {
