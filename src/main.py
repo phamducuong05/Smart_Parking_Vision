@@ -4,8 +4,9 @@ Smart Parking Vision - Main Application Entry Point
 Starts:
   1. Threaded phone camera capture (OpenCV)
   2. ArUco top-down warp + Phase 1/Phase 2 slot detector + ~1s debounce
-  3. MQTT publisher to broker.hivemq.com (<prefix>/slots, <prefix>/alerts)
-  4. Flask web dashboard (Vietnamese UI + MJPEG video stream)
+  3. PostgreSQL / Neon database session store (auto-freezes timers on shutdown)
+  4. MQTT publisher to broker.hivemq.com (<prefix>/slots, <prefix>/alerts)
+  5. Flask web dashboard (Vietnamese UI + MJPEG video stream)
 
 Usage:
     python src/main.py
@@ -16,6 +17,8 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import atexit
+import signal
 import sys
 from pathlib import Path
 
@@ -42,6 +45,19 @@ def main():
 
     cam_override = parse_camera_source(args.camera) if args.camera is not None else None
     pipeline = ParkingPipeline(enable_mqtt=not args.no_mqtt, camera_source_override=cam_override)
+
+    # Ensure active vehicle timers always stop cleanly on exit / Ctrl+C / SIGTERM
+    atexit.register(pipeline.stop)
+
+    def _handle_signal(signum, _frame):
+        print(f"\n[MAIN] Nhận tín hiệu dừng ({signum}) — đang chốt thời gian các xe đang đỗ...")
+        pipeline.stop()
+        sys.exit(0)
+
+    signal.signal(signal.SIGINT, _handle_signal)
+    if hasattr(signal, "SIGTERM"):
+        signal.signal(signal.SIGTERM, _handle_signal)
+
     pipeline.start()
 
     app = create_app(pipeline)
@@ -51,9 +67,10 @@ def main():
     print("==========================================================")
     print(" Smart Parking Vision Server is running!")
     print(f" Dashboard URL : http://127.0.0.1:{port}")
+    print(f" Database      : {pipeline.session_store.backend_label}")
     print(f" Camera source : {pipeline.cfg['camera']['source']!r}")
     print(f" MQTT prefix   : {pipeline.cfg['mqtt']['prefix']}")
-    print(" Press Ctrl+C to stop.")
+    print(" Press Ctrl+C to stop (active vehicle timers will stop cleanly).")
     print("==========================================================")
 
     try:

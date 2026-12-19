@@ -46,6 +46,7 @@ class ParkingPipeline:
         config_path=DEFAULT_CONFIG_PATH,
         enable_mqtt: bool = True,
         camera_source_override: Optional[int | str] = None,
+        database_url_override: Optional[str] = None,
     ) -> None:
         self.config_path = config_path
         self.cfg = load_config(config_path)
@@ -69,18 +70,20 @@ class ParkingPipeline:
         self.detector: BaseDetector = build_detector(self.cfg)
 
         storage_cfg = self.cfg.get("storage", {})
-        sessions_path = resolve_project_path(
-            storage_cfg.get("sessions_file", "data/parking_sessions.json")
-        )
         self.session_store = ParkingSessionStore(
-            storage_path=sessions_path,
+            database_url=database_url_override,
             id_prefix=storage_cfg.get("id_prefix", "XE"),
         )
         self.state_manager = ParkingStateManager(
             num_slots=len(self.cfg["slots"]),
             debounce_seconds=float(self.cfg["detector"].get("debounce_seconds", 1.0)),
             session_store=self.session_store,
+            camera_lost_policy=storage_cfg.get("camera_lost_policy", "pause_and_timeout"),
+            camera_lost_timeout_seconds=float(storage_cfg.get("camera_lost_timeout_seconds", 30.0)),
         )
+        self._heartbeat_seconds = max(1.0, float(storage_cfg.get("heartbeat_seconds", 5.0)))
+        self._last_heartbeat: float = 0.0
+        self._stopped: bool = False
 
         self.enable_mqtt = enable_mqtt
         mqtt_cfg = self.cfg["mqtt"]
@@ -120,11 +123,29 @@ class ParkingPipeline:
         return self
 
     def stop(self) -> None:
+        if self._stopped:
+            return
+        self._stopped = True
         self._stop_event.set()
         if self._detect_thread is not None:
             self._detect_thread.join(timeout=3.0)
             self._detect_thread = None
         self.camera.stop()
+
+        # Freeze and finalize every active vehicle timer immediately on system shutdown
+        try:
+            closed = self.session_store.close_all_active(
+                reason="system_shutdown",
+                note="Hệ thống tắt — tự dừng tính giờ",
+            )
+            if closed:
+                ids = ", ".join(s["id"] for s in closed)
+                print(f"[SHUTDOWN] Đã dừng tính giờ và lưu {len(closed)} lượt xe đang đỗ: {ids}")
+        except Exception as exc:
+            print(f"[SHUTDOWN] Lỗi khi chốt các lượt xe đang đỗ: {exc}")
+        finally:
+            self.session_store.dispose()
+
         if self.enable_mqtt:
             self.mqtt.stop()
 
@@ -172,6 +193,13 @@ class ParkingPipeline:
                         )
 
                 self._emit_mqtt(update)
+
+            if (time.monotonic() - self._last_heartbeat) >= self._heartbeat_seconds:
+                self._last_heartbeat = time.monotonic()
+                try:
+                    self.session_store.heartbeat_active()
+                except Exception as exc:
+                    print(f"[DB] Heartbeat error: {exc}")
 
             elapsed = time.monotonic() - loop_start
             sleep_time = max(0.01, (1.0 / target_fps) - elapsed)
@@ -486,4 +514,10 @@ class ParkingPipeline:
                 "active_sessions": self.session_store.get_active_by_slot(),
                 "sessions": self.session_store.list_sessions(limit=100),
                 "session_summary": self.session_store.get_summary(),
+                "database": {
+                    "backend": self.session_store.backend_label,
+                    "is_fallback": self.session_store.is_fallback,
+                    "camera_lost_policy": self.state_manager.camera_lost_policy,
+                    "camera_lost_timeout_seconds": self.state_manager.camera_lost_timeout_seconds,
+                },
             }

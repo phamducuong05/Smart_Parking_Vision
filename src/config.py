@@ -50,8 +50,10 @@ DEFAULT_CONFIG: dict[str, Any] = {
         "jpeg_quality": 80,
     },
     "storage": {
-        "sessions_file": "data/parking_sessions.json",
         "id_prefix": "XE",
+        "camera_lost_policy": "pause_and_timeout",
+        "camera_lost_timeout_seconds": 30.0,
+        "heartbeat_seconds": 5.0,
     },
 }
 
