@@ -4,18 +4,14 @@
  * Wiring (per LED):
  *   ESP32 GPIO -> 220-330 ohm resistor -> LED Long Leg (+) -> LED Short Leg (-) -> GND
  *
- * Pin mapping:
+ * Pin mapping (4 adjacent pins on the same side of ESP32-S3-N16R8):
  *   Slot 1 -> GPIO 16
  *   Slot 2 -> GPIO 17
  *   Slot 3 -> GPIO 18
- *   Slot 4 -> GPIO 19
- *
- * NOTE for ESP32-S3-N16R8:
- *   Plug your USB-C cable into the "COM" (UART) port, NOT the "USB" (OTG) port,
- *   because GPIO 19 is shared with the native USB D- pin on ESP32-S3.
+ *   Slot 4 -> GPIO 8   (replaces GPIO 19 to stay on the same row and avoid USB D-)
  */
 
-const int LED_PINS[4] = {16, 17, 18, 19};
+const int LED_PINS[4] = {16, 17, 18, 8};
 
 void setup() {
   Serial.begin(115200);

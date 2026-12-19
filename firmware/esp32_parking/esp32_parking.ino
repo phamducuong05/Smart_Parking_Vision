@@ -7,29 +7,26 @@
  * Wiring (per LED):
  *   ESP32 GPIO -> 220-330 ohm resistor -> LED Long Leg (+) -> LED Short Leg (-) -> GND
  *
- * Pin mapping:
+ * Pin mapping (4 adjacent pins on the same side of ESP32-S3-N16R8):
  *   Slot 1 -> GPIO 16
  *   Slot 2 -> GPIO 17
  *   Slot 3 -> GPIO 18
- *   Slot 4 -> GPIO 19
+ *   Slot 4 -> GPIO 8   (replaces GPIO 19 to stay on the same row and avoid USB D-)
  *
  * LED logic:
  *   '1' (free)     -> LED ON  (HIGH)
  *   '0' (occupied) -> LED OFF (LOW)
  *
  * IMPORTANT for ESP32-S3-N16R8:
- *   - Connect USB-C to the "COM" (UART) port when flashing/monitoring
- *     (GPIO 19 shares the native USB D- pin on the "USB" port).
  *   - WiFi MUST be 2.4 GHz (ESP32 does not support 5 GHz WiFi).
  */
 
 #include <WiFi.h>
 #include <PubSubClient.h>
+#include "secrets.h"
 
 // ===================== USER CONFIGURATION =====================
-const char* WIFI_SSID     = "YOUR_2.4GHZ_WIFI_NAME";
-const char* WIFI_PASSWORD = "YOUR_WIFI_PASSWORD";
-
+// Copy `secrets.h.example` to `secrets.h` and set WIFI_SSID / WIFI_PASSWORD.
 const char* MQTT_BROKER   = "broker.hivemq.com";
 const uint16_t MQTT_PORT  = 1883;
 
@@ -37,7 +34,7 @@ const uint16_t MQTT_PORT  = 1883;
 const char* TOPIC_PREFIX  = "baido_spv_8842";
 // ==============================================================
 
-const int LED_PINS[4] = {16, 17, 18, 19};
+const int LED_PINS[4] = {16, 17, 18, 8};
 
 String topicSlots;
 String topicStatus;
