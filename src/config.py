@@ -49,6 +49,10 @@ DEFAULT_CONFIG: dict[str, Any] = {
         "port": 5000,
         "jpeg_quality": 80,
     },
+    "storage": {
+        "sessions_file": "data/parking_sessions.json",
+        "id_prefix": "XE",
+    },
 }
 
 

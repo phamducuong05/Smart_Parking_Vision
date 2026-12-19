@@ -14,6 +14,7 @@ from .mqtt_client import ParkingMqttClient
 from .vision.camera import CameraStream
 from .vision.detector_base import BaseDetector, DetectionResult
 from .vision.ref_detector import ReferenceDetector
+from .vision.session_store import ParkingSessionStore
 from .vision.state_manager import ParkingStateManager
 from .vision.warp import ArucoWarper, WarpResult
 from .vision.yolo_detector import YoloDetector
@@ -66,9 +67,19 @@ class ParkingPipeline:
         )
 
         self.detector: BaseDetector = build_detector(self.cfg)
+
+        storage_cfg = self.cfg.get("storage", {})
+        sessions_path = resolve_project_path(
+            storage_cfg.get("sessions_file", "data/parking_sessions.json")
+        )
+        self.session_store = ParkingSessionStore(
+            storage_path=sessions_path,
+            id_prefix=storage_cfg.get("id_prefix", "XE"),
+        )
         self.state_manager = ParkingStateManager(
             num_slots=len(self.cfg["slots"]),
             debounce_seconds=float(self.cfg["detector"].get("debounce_seconds", 1.0)),
+            session_store=self.session_store,
         )
 
         self.enable_mqtt = enable_mqtt
@@ -307,7 +318,10 @@ class ParkingPipeline:
             )
             matrix = cv2.getPerspectiveTransform(src_pts, dst_pts)
             vis = cv2.warpPerspective(frame, matrix, (w_out, h_out))
-            vis = self._draw_slot_overlays(vis, slot_rects, confirmed_occ, det_res, cam_fps, det_fps)
+            active_by_slot = self.session_store.get_active_by_slot()
+            vis = self._draw_slot_overlays(
+                vis, slot_rects, confirmed_occ, det_res, cam_fps, det_fps, active_by_slot
+            )
             return vis
 
         # Markers missing: show raw camera resized to output frame with clear warning banner
@@ -335,6 +349,7 @@ class ParkingPipeline:
         det_res: DetectionResult,
         cam_fps: float,
         det_fps: float,
+        active_by_slot: Optional[dict[str, dict[str, Any]]] = None,
     ) -> np.ndarray:
         overlay = vis.copy()
 
@@ -389,6 +404,21 @@ class ParkingPipeline:
                 2,
                 cv2.LINE_AA,
             )
+            active_sess = (active_by_slot or {}).get(str(i + 1))
+            if is_occ and active_sess is not None:
+                sec = int(active_sess.get("duration_seconds", 0))
+                mins, rem_s = divmod(sec, 60)
+                badge_txt = f"{active_sess['id']} {mins:02d}:{rem_s:02d}"
+                cv2.putText(
+                    vis,
+                    badge_txt,
+                    (x + 6, y + 22),
+                    cv2.FONT_HERSHEY_SIMPLEX,
+                    0.46,
+                    (255, 255, 255),
+                    2,
+                    cv2.LINE_AA,
+                )
 
         cv2.addWeighted(overlay, 0.22, vis, 0.78, 0, vis)
 
@@ -453,4 +483,7 @@ class ParkingPipeline:
                 "active_alerts": list(self.state_manager.active_alerts.values()),
                 "alert_history": list(self.state_manager.alert_history),
                 "event_log": list(self.state_manager.event_log),
+                "active_sessions": self.session_store.get_active_by_slot(),
+                "sessions": self.session_store.list_sessions(limit=100),
+                "session_summary": self.session_store.get_summary(),
             }

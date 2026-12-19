@@ -8,6 +8,8 @@ from datetime import datetime, timezone
 import time
 from typing import Any, Optional
 
+from .session_store import ParkingSessionStore
+
 
 def iso_now() -> str:
     return datetime.now(timezone.utc).astimezone().isoformat(timespec="seconds")
@@ -32,9 +34,15 @@ class ParkingStateManager:
       - car_straddling
     """
 
-    def __init__(self, num_slots: int = 4, debounce_seconds: float = 1.0) -> None:
+    def __init__(
+        self,
+        num_slots: int = 4,
+        debounce_seconds: float = 1.0,
+        session_store: Optional[ParkingSessionStore] = None,
+    ) -> None:
         self.num_slots = int(num_slots)
         self.debounce_seconds = float(debounce_seconds)
+        self.session_store = session_store
 
         # Confirmed state: False = free ('1'), True = occupied ('0')
         self.confirmed_occupied: list[bool] = [False] * self.num_slots
@@ -172,10 +180,40 @@ class ParkingStateManager:
                     slots_changed = True
 
                     action = "arrived" if raw_val else "left"
-                    msg = f"Xe vào Ô {i + 1}" if raw_val else f"Xe rời Ô {i + 1}"
+                    slot_num = i + 1
+                    session_id = None
+                    duration_seconds = None
+                    duration_text = None
+
+                    if self.session_store is not None:
+                        if raw_val:
+                            sess = self.session_store.start_session(slot=slot_num)
+                            session_id = sess["id"]
+                        else:
+                            sess = self.session_store.end_session(slot=slot_num)
+                            if sess is not None:
+                                session_id = sess["id"]
+                                duration_seconds = sess["duration_seconds"]
+                                duration_text = sess["duration_text"]
+
+                    if raw_val:
+                        msg = (
+                            f"[{session_id}] Xe vào Ô {slot_num}"
+                            if session_id
+                            else f"Xe vào Ô {slot_num}"
+                        )
+                    else:
+                        if session_id and duration_text:
+                            msg = f"[{session_id}] Xe rời Ô {slot_num} — Giữ chỗ {duration_text}"
+                        else:
+                            msg = f"Xe rời Ô {slot_num}"
+
                     ev = {
-                        "slot": i + 1,
+                        "id": session_id,
+                        "slot": slot_num,
                         "action": action,
+                        "duration_seconds": duration_seconds,
+                        "duration_text": duration_text,
                         "message": msg,
                         "timestamp": iso_now(),
                     }
