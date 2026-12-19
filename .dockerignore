@@ -1,0 +1,12 @@
+.git
+.venv
+venv
+__pycache__
+*.pyc
+.env
+data/reference.jpg
+data/parking_sessions.json
+data/*.db
+models/*.pt
+aruco_markers
+firmware

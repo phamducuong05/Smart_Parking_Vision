@@ -6,10 +6,14 @@ __pycache__/
 venv/
 env/
 
+# Secrets & environment
+.env
+
 # Runtime generated data & large ML weights
 data/reference.jpg
 data/parking_sessions.json
 data/parking_sessions.json.tmp
+data/*.db
 data/yolo_dataset/
 models/*.pt
 models/*.onnx

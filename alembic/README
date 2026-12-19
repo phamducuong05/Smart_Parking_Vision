@@ -1,0 +1,2 @@
+Single-database Alembic migration environment for Smart Parking Vision (PostgreSQL / Neon).
+Run `alembic upgrade head` to apply all migrations to the database configured in `.env`.
