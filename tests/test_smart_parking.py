@@ -23,6 +23,7 @@ from src.vision.ref_detector import ReferenceDetector
 from src.vision.session_store import ParkingSessionStore, format_duration_vi
 from src.vision.state_manager import ParkingStateManager
 from src.vision.warp import ArucoWarper
+from src.vision.yolo_detector import YoloDetector
 from src.web.app import create_app
 
 
@@ -144,6 +145,13 @@ class TestDetectors(unittest.TestCase):
             cv2.rectangle(straddle, (370, 130), (485, 275), (220, 220, 220), -1)
             res_straddle = det.detect(straddle, DEFAULT_SLOTS)
             self.assertIn((2, 3), res_straddle.straddling_pairs)
+
+    def test_yolo_detector_handles_missing_weights_gracefully(self):
+        det = YoloDetector(model_path="models/non_existent_weights.pt")
+        frame = np.zeros((400, 800, 3), dtype=np.uint8)
+        res = det.detect(frame, DEFAULT_SLOTS)
+        self.assertFalse(res.ready)
+        self.assertEqual(len(res.occupied), 4)
 
 
 class TestParkingSessionStoreAndLifecycle(unittest.TestCase):

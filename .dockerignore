@@ -7,5 +7,7 @@ __pycache__
 data/reference.jpg
 data/parking_sessions.json
 data/*.db
+models/*.pt
+models/*.onnx
 aruco_markers
 firmware

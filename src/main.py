@@ -40,11 +40,21 @@ def main():
     )
     parser.add_argument("--host", default=None, help="Flask bind host (default from config.json)")
     parser.add_argument("--port", type=int, default=None, help="Flask port (default from config.json)")
+    parser.add_argument(
+        "--detector",
+        choices=["reference", "yolo"],
+        default=None,
+        help="Override detector mode ('reference' or 'yolo')",
+    )
     parser.add_argument("--no-mqtt", action="store_true", help="Disable MQTT publishing (offline testing)")
     args = parser.parse_args()
 
     cam_override = parse_camera_source(args.camera) if args.camera is not None else None
-    pipeline = ParkingPipeline(enable_mqtt=not args.no_mqtt, camera_source_override=cam_override)
+    pipeline = ParkingPipeline(
+        enable_mqtt=not args.no_mqtt,
+        camera_source_override=cam_override,
+        detector_type_override=args.detector,
+    )
 
     # Ensure active vehicle timers always stop cleanly on exit / Ctrl+C / SIGTERM
     atexit.register(pipeline.stop)
@@ -68,6 +78,7 @@ def main():
     print(" Smart Parking Vision Server is running!")
     print(f" Dashboard URL : http://127.0.0.1:{port}")
     print(f" Database      : {pipeline.session_store.backend_label}")
+    print(f" Detector      : {pipeline.detector.name}")
     print(f" Camera source : {pipeline.cfg['camera']['source']!r}")
     print(f" MQTT prefix   : {pipeline.cfg['mqtt']['prefix']}")
     print(" Press Ctrl+C to stop (active vehicle timers will stop cleanly).")

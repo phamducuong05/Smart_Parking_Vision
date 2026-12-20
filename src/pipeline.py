@@ -17,10 +17,19 @@ from .vision.ref_detector import ReferenceDetector
 from .vision.session_store import ParkingSessionStore
 from .vision.state_manager import ParkingStateManager
 from .vision.warp import ArucoWarper, WarpResult
+from .vision.yolo_detector import YoloDetector
 
 
 def build_detector(cfg: dict[str, Any]) -> BaseDetector:
     det_cfg = cfg["detector"]
+    det_type = str(det_cfg.get("type", "reference")).strip().lower()
+    if det_type == "yolo":
+        model_path = resolve_project_path(det_cfg.get("yolo_model", "models/yolo11n.pt"))
+        return YoloDetector(
+            model_path=model_path,
+            confidence=float(det_cfg.get("yolo_confidence", 0.25)),
+            allowed_classes=det_cfg.get("yolo_classes", ["car", "truck", "bus"]),
+        )
     ref_path = resolve_project_path(det_cfg.get("reference_image", "data/reference.jpg"))
     return ReferenceDetector(
         reference_path=ref_path,
@@ -39,11 +48,14 @@ class ParkingPipeline:
         enable_mqtt: bool = True,
         camera_source_override: Optional[int | str] = None,
         database_url_override: Optional[str] = None,
+        detector_type_override: Optional[str] = None,
     ) -> None:
         self.config_path = config_path
         self.cfg = load_config(config_path)
         if camera_source_override is not None:
             self.cfg["camera"]["source"] = camera_source_override
+        if detector_type_override is not None:
+            self.cfg["detector"]["type"] = detector_type_override.strip().lower()
 
         cam_cfg = self.cfg["camera"]
         self.camera = CameraStream(
@@ -162,7 +174,9 @@ class ParkingPipeline:
                     slot_rects = [list(r) for r in self.cfg["slots"]]
 
                 if warp_res.all_found and warp_res.warped is not None:
-                    det_res = self.detector.detect(warp_res.warped, slot_rects)
+                    with self._lock:
+                        detector = self.detector
+                    det_res = detector.detect(warp_res.warped, slot_rects)
                     with self._lock:
                         self._latest_warp = warp_res
                         self._last_warped_frame = warp_res.warped.copy()
@@ -209,10 +223,28 @@ class ParkingPipeline:
         for alert in update.new_alerts:
             self.mqtt.publish_alert(alert)
 
+    def switch_detector(self, detector_type: str) -> tuple[bool, str]:
+        """Hot-swap detector between 'reference' and 'yolo' without restarting the server."""
+        target = str(detector_type).strip().lower()
+        if target not in ("reference", "yolo"):
+            return False, "Chế độ nhận diện không hợp lệ (chọn 'reference' hoặc 'yolo')."
+
+        with self._lock:
+            self.cfg["detector"]["type"] = target
+            new_detector = build_detector(self.cfg)
+            self.detector = new_detector
+            save_config(self.cfg, self.config_path)
+
+        if isinstance(new_detector, YoloDetector) and not new_detector.is_ready:
+            return False, f"Đã chuyển sang YOLO11n nhưng chưa tải được model ({self.cfg['detector']['yolo_model']})."
+
+        label = "YOLO11n" if target == "yolo" else "So sánh ảnh mẫu"
+        return True, f"Đã chuyển bộ nhận diện sang: {label}"
+
     def capture_reference(self) -> tuple[bool, str]:
         """Capture current warped frame as the empty-lot reference image."""
         if not isinstance(self.detector, ReferenceDetector):
-            return False, "Bộ nhận diện hiện tại không hỗ trợ chụp ảnh mẫu."
+            return False, "Đang dùng chế độ YOLO11n — không cần chụp ảnh mẫu bãi trống."
 
         frame, _, connected = self.camera.get_frame()
         if not connected or frame is None:
@@ -235,6 +267,7 @@ class ParkingPipeline:
         occupied_ratio: Optional[float] = None,
         straddle_ratio: Optional[float] = None,
         debounce_seconds: Optional[float] = None,
+        yolo_confidence: Optional[float] = None,
     ) -> dict[str, Any]:
         with self._lock:
             if isinstance(self.detector, ReferenceDetector):
@@ -246,6 +279,12 @@ class ParkingPipeline:
                 self.cfg["detector"]["diff_threshold"] = self.detector.diff_threshold
                 self.cfg["detector"]["occupied_ratio"] = self.detector.occupied_ratio
                 self.cfg["detector"]["straddle_ratio"] = self.detector.straddle_ratio
+            elif isinstance(self.detector, YoloDetector) and yolo_confidence is not None:
+                self.detector.update_params(confidence=yolo_confidence)
+                self.cfg["detector"]["yolo_confidence"] = self.detector.confidence
+
+            if yolo_confidence is not None:
+                self.cfg["detector"]["yolo_confidence"] = max(0.05, min(0.95, float(yolo_confidence)))
 
             if debounce_seconds is not None:
                 self.state_manager.set_debounce(debounce_seconds)
@@ -428,13 +467,32 @@ class ParkingPipeline:
 
         cv2.addWeighted(overlay, 0.22, vis, 0.78, 0, vis)
 
+        # Draw crisp YOLO bounding boxes & confidence pills on top of the slot tint
+        for bx1, by1, bx2, by2, conf, cls_label in det_res.boxes:
+            box_color = (0, 215, 255)  # Bright amber-yellow (BGR)
+            cv2.rectangle(vis, (bx1, by1), (bx2, by2), box_color, 2, cv2.LINE_AA)
+            tag = f"{cls_label} {conf * 100:.0f}%"
+            (tw, th), _ = cv2.getTextSize(tag, cv2.FONT_HERSHEY_SIMPLEX, 0.48, 1)
+            ty = max(th + 8, by1)
+            cv2.rectangle(vis, (bx1, ty - th - 7), (bx1 + tw + 10, ty), box_color, -1)
+            cv2.putText(
+                vis,
+                tag,
+                (bx1 + 5, ty - 4),
+                cv2.FONT_HERSHEY_SIMPLEX,
+                0.48,
+                (20, 20, 24),
+                1,
+                cv2.LINE_AA,
+            )
+
         # Bottom status strip
         h_img, w_img = vis.shape[:2]
         cv2.rectangle(vis, (0, h_img - 32), (w_img, h_img), (20, 22, 28), -1)
         free_n = sum(1 for occ in confirmed_occ if not occ)
         info = f"Trong: {free_n}/4 | Cam: {cam_fps:.1f} FPS | Detect: {det_fps:.1f} FPS"
         if not det_res.ready:
-            info = "CHUA CHUP ANH MAU BAI TRONG! Hay bam nut Chup anh mau"
+            info = det_res.status_note or "Bo nhan dien chua san sang!"
         cv2.putText(
             vis,
             info,
@@ -451,6 +509,11 @@ class ParkingPipeline:
         _, cam_fps, cam_connected = self.camera.get_frame()
         with self._lock:
             has_ref = isinstance(self.detector, ReferenceDetector) and self.detector.has_reference
+            det_ready = (
+                self.detector.is_ready
+                if isinstance(self.detector, YoloDetector)
+                else has_ref
+            )
             return {
                 "slots_payload": self.state_manager.slots_payload(),
                 "occupied": list(self.state_manager.confirmed_occupied),
@@ -459,13 +522,15 @@ class ParkingPipeline:
                 "straddling_pairs": [list(p) for p in self._latest_detection.straddling_pairs],
                 "detector": {
                     "type": self.detector.name,
-                    "ready": self._latest_detection.ready,
+                    "ready": det_ready,
                     "has_reference": has_ref,
                     "status_note": self._latest_detection.status_note,
                     "diff_threshold": self.cfg["detector"]["diff_threshold"],
                     "occupied_ratio": self.cfg["detector"]["occupied_ratio"],
                     "straddle_ratio": self.cfg["detector"]["straddle_ratio"],
                     "debounce_seconds": self.cfg["detector"]["debounce_seconds"],
+                    "yolo_model": self.cfg["detector"].get("yolo_model", "models/yolo11n.pt"),
+                    "yolo_confidence": self.cfg["detector"].get("yolo_confidence", 0.25),
                 },
                 "camera": {
                     "connected": cam_connected,

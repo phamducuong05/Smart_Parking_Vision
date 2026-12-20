@@ -1,6 +1,6 @@
 {
   "camera": {
-    "source": 1,
+    "source": 0,
     "width": 1280,
     "height": 720,
     "reconnect_interval": 2.0
@@ -16,19 +16,46 @@
     "height": 400
   },
   "slots": [
-    [200, 88, 108, 242],
-    [316, 88, 106, 242],
-    [430, 88, 104, 242],
-    [542, 88, 102, 242]
+    [
+      200,
+      88,
+      108,
+      242
+    ],
+    [
+      316,
+      88,
+      106,
+      242
+    ],
+    [
+      430,
+      88,
+      104,
+      242
+    ],
+    [
+      542,
+      88,
+      102,
+      242
+    ]
   ],
   "detector": {
-    "type": "reference",
+    "type": "yolo",
     "reference_image": "data/reference.jpg",
     "diff_threshold": 30,
     "occupied_ratio": 0.14,
-    "straddle_ratio": 0.20,
+    "straddle_ratio": 0.2,
     "debounce_seconds": 1.0,
-    "detect_fps": 5.0
+    "detect_fps": 5.0,
+    "yolo_model": "models/yolo11n_pretrained.pt",
+    "yolo_confidence": 0.5,
+    "yolo_classes": [
+      "car",
+      "truck",
+      "bus"
+    ]
   },
   "web": {
     "host": "0.0.0.0",

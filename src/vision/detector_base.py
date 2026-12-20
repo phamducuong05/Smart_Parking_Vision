@@ -16,10 +16,12 @@ class DetectionResult:
     straddling_pairs: list[tuple[int, int]] = field(default_factory=list)
     ready: bool = True
     status_note: str = ""
+    # Optional bounding boxes: (x1, y1, x2, y2, confidence, class_label)
+    boxes: list[tuple[int, int, int, int, float, str]] = field(default_factory=list)
 
 
 class BaseDetector(ABC):
-    """Common detector interface so alternative detectors can be plugged in later."""
+    """Common detector interface implemented by ReferenceDetector and YoloDetector."""
 
     @property
     @abstractmethod
