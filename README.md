@@ -111,7 +111,7 @@ cp .env.example .env
   ```bash
   python scripts/collect_yolo_frames.py 0
   ```
-- Fine-tune on Google Colab using `notebooks/train_yolo11n_colab.ipynb` and place the exported weights at `models/yolo11n_pretrained.pt` (matching `detector.yolo_model` in `config/config.json`).
+- Fine-tune on Google Colab using `notebooks/train_yolo11n_colab.ipynb` and place the exported weights at `models/yolo11n_pretrained_ver2.pt` (matching `detector.yolo_model` in `config/config.json`).
 
 ### 6. Run the System & Web Dashboard
 

@@ -49,8 +49,8 @@
     "straddle_ratio": 0.2,
     "debounce_seconds": 1.0,
     "detect_fps": 5.0,
-    "yolo_model": "models/yolo11n_pretrained.pt",
-    "yolo_confidence": 0.5,
+    "yolo_model": "models/yolo11n_pretrained_ver2.pt",
+    "yolo_confidence": 0.65,
     "yolo_classes": [
       "car",
       "truck",
