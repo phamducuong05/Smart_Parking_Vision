@@ -102,9 +102,12 @@
           <div class="panel-head">
             <div class="panel-title-group">
               <h2>Hiệu chỉnh nhận diện</h2>
-              <span class="subtle-tag">So sánh ảnh mẫu</span>
+              <div class="segmented" role="tablist" aria-label="Chế độ nhận diện">
+                <button class="seg-btn {{ 'active' if initial.detector.type != 'yolo' else '' }}" id="btn-det-ref" data-detector="reference" type="button">So sánh ảnh mẫu</button>
+                <button class="seg-btn {{ 'active' if initial.detector.type == 'yolo' else '' }}" id="btn-det-yolo" data-detector="yolo" type="button">YOLO11n</button>
+              </div>
             </div>
-            <button class="btn btn-primary" id="btn-capture-ref" type="button">
+            <button class="btn btn-primary {{ 'hidden' if initial.detector.type == 'yolo' else '' }}" id="btn-capture-ref" type="button">
               <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                 <path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3z"></path>
                 <circle cx="12" cy="13" r="3"></circle>
@@ -116,7 +119,7 @@
           <div id="action-toast" class="inline-notice hidden"></div>
 
           <div class="sliders-grid">
-            <label class="slider-field">
+            <label class="slider-field {{ 'hidden' if initial.detector.type == 'yolo' else '' }}" id="field-diff">
               <div class="slider-meta">
                 <span>Độ lệch sáng pixel</span>
                 <strong class="mono" id="val-diff">{{ initial.detector.diff_threshold }}</strong>
@@ -124,12 +127,20 @@
               <input type="range" id="slider-diff" min="10" max="100" step="1" value="{{ initial.detector.diff_threshold }}" />
             </label>
 
-            <label class="slider-field">
+            <label class="slider-field {{ 'hidden' if initial.detector.type == 'yolo' else '' }}" id="field-ratio">
               <div class="slider-meta">
                 <span>Ngưỡng tỷ lệ có xe</span>
                 <strong class="mono" id="val-ratio">{{ (initial.detector.occupied_ratio * 100) | round(0) | int }}%</strong>
               </div>
               <input type="range" id="slider-ratio" min="5" max="50" step="1" value="{{ (initial.detector.occupied_ratio * 100) | round(0) | int }}" />
+            </label>
+
+            <label class="slider-field {{ '' if initial.detector.type == 'yolo' else 'hidden' }}" id="field-yolo-conf">
+              <div class="slider-meta">
+                <span>Độ tin cậy YOLO11n (conf)</span>
+                <strong class="mono" id="val-yolo-conf">{{ (initial.detector.yolo_confidence * 100) | round(0) | int }}%</strong>
+              </div>
+              <input type="range" id="slider-yolo-conf" min="10" max="85" step="1" value="{{ (initial.detector.yolo_confidence * 100) | round(0) | int }}" />
             </label>
 
             <label class="slider-field">
@@ -142,7 +153,7 @@
           </div>
 
           <div class="panel-foot">
-            <p class="foot-hint">Dọn trống cả 4 ô trước khi chụp ảnh mẫu. Vạch nhỏ trên thanh đo là ngưỡng nhận diện.</p>
+            <p class="foot-hint" id="detector-hint">{{ 'Chế độ YOLO11n chỉ nhận diện phương tiện (xe hơi/xe tải/xe buýt), bỏ qua tay người và vật lạ.' if initial.detector.type == 'yolo' else 'Dọn trống cả 4 ô trước khi chụp ảnh mẫu. Vạch nhỏ trên thanh đo là ngưỡng nhận diện.' }}</p>
             <button class="btn btn-outline" id="btn-save-config" type="button">Lưu cấu hình</button>
           </div>
         </section>

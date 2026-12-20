@@ -58,6 +58,17 @@ def create_app(pipeline: ParkingPipeline) -> Flask:
         ok, message = pipeline.capture_reference()
         return jsonify({"ok": ok, "message": message}), (200 if ok else 400)
 
+    @app.route("/api/detector", methods=["POST"])
+    def api_switch_detector():
+        data = request.get_json(silent=True) or {}
+        det_type = data.get("type", "")
+        ok, message = pipeline.switch_detector(det_type)
+        return jsonify({
+            "ok": ok,
+            "type": pipeline.detector.name,
+            "message": message,
+        }), (200 if ok else 400)
+
     @app.route("/api/config", methods=["POST"])
     def api_update_config():
         data = request.get_json(silent=True) or {}
@@ -66,6 +77,7 @@ def create_app(pipeline: ParkingPipeline) -> Flask:
             occupied_ratio=data.get("occupied_ratio"),
             straddle_ratio=data.get("straddle_ratio"),
             debounce_seconds=data.get("debounce_seconds"),
+            yolo_confidence=data.get("yolo_confidence"),
         )
         return jsonify({"ok": True, "detector": updated, "message": "Đã lưu thông số nhận diện!"})
 

@@ -16,7 +16,9 @@
   };
 
   let lastSlotsPayload = null;
+  let currentDetectorType = (initial.detector || {}).type || "reference";
   let currentOccupiedRatio = Number((initial.detector || {}).occupied_ratio) || 0.14;
+  let currentYoloConf = Number((initial.detector || {}).yolo_confidence) || 0.25;
   let activeTab = "events";
   const alertsHistory = [];
   const eventsHistory = [];
@@ -171,8 +173,26 @@
     }
   }
 
+  function syncDetectorUi(detType) {
+    currentDetectorType = detType === "yolo" ? "yolo" : "reference";
+    const isYolo = currentDetectorType === "yolo";
+    document.querySelectorAll("[data-detector]").forEach((b) => {
+      b.classList.toggle("active", b.dataset.detector === currentDetectorType);
+    });
+    if ($("btn-capture-ref")) $("btn-capture-ref").classList.toggle("hidden", isYolo);
+    if ($("field-diff")) $("field-diff").classList.toggle("hidden", isYolo);
+    if ($("field-ratio")) $("field-ratio").classList.toggle("hidden", isYolo);
+    if ($("field-yolo-conf")) $("field-yolo-conf").classList.toggle("hidden", !isYolo);
+    if ($("detector-hint")) {
+      $("detector-hint").textContent = isYolo
+        ? "Chế độ YOLO11n chỉ nhận diện phương tiện (xe hơi/xe tải/xe buýt), bỏ qua tay người và vật lạ."
+        : "Dọn trống cả 4 ô trước khi chụp ảnh mẫu. Vạch nhỏ trên thanh đo là ngưỡng nhận diện.";
+    }
+  }
+
   function renderSignalBars(scores) {
-    const threshPct = Math.min(100, Math.max(5, Math.round(currentOccupiedRatio * 100)));
+    const activeThresh = currentDetectorType === "yolo" ? currentYoloConf : currentOccupiedRatio;
+    const threshPct = Math.min(100, Math.max(5, Math.round(activeThresh * 100)));
     for (let i = 0; i < 4; i++) {
       const ratio = Number(scores[i] || 0);
       const pct = Math.min(100, Math.max(0, ratio * 100));
@@ -182,7 +202,7 @@
       if (pctEl) pctEl.textContent = `${pct.toFixed(1)}%`;
       if (barEl) {
         barEl.style.width = `${pct.toFixed(1)}%`;
-        barEl.className = ratio >= currentOccupiedRatio ? "signal-fill is-hot" : "signal-fill";
+        barEl.className = ratio >= activeThresh ? "signal-fill is-hot" : "signal-fill";
       }
       if (threshEl) threshEl.style.left = `${threshPct}%`;
     }
@@ -442,8 +462,16 @@
 
       const det = data.detector || {};
       currentOccupiedRatio = Number(det.occupied_ratio) || currentOccupiedRatio;
+      currentYoloConf = Number(det.yolo_confidence) || currentYoloConf;
+      if (det.type && det.type !== currentDetectorType) {
+        syncDetectorUi(det.type);
+      }
       if ($("ref-status")) {
-        $("ref-status").textContent = det.has_reference ? "Đã có ảnh mẫu" : "Chưa chụp ảnh mẫu";
+        if (det.type === "yolo") {
+          $("ref-status").textContent = det.ready ? "YOLO11n sẵn sàng" : "YOLO11n chưa có weight";
+        } else {
+          $("ref-status").textContent = det.has_reference ? "Đã có ảnh mẫu" : "Chưa chụp ảnh mẫu";
+        }
       }
 
       renderSignalBars(data.scores || [0, 0, 0, 0]);
@@ -533,6 +561,28 @@
     }
   });
 
+  // Detector switcher (So sanh anh mau <-> YOLO11n)
+  document.querySelectorAll("[data-detector]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const target = btn.dataset.detector;
+      if (target === currentDetectorType) return;
+      showNotice(target === "yolo" ? "Đang nạp model YOLO11n..." : "Đang chuyển sang so sánh ảnh mẫu...");
+      try {
+        const resp = await fetch("/api/detector", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ type: target }),
+        });
+        const data = await resp.json();
+        syncDetectorUi(data.type || target);
+        showNotice(data.message || "Đã chuyển chế độ nhận diện.", !resp.ok);
+        pollTelemetry();
+      } catch {
+        showNotice("Không thể chuyển chế độ nhận diện.", true);
+      }
+    });
+  });
+
   // Sliders live readout
   $("slider-diff").addEventListener("input", (e) => {
     $("val-diff").textContent = e.target.value;
@@ -541,11 +591,26 @@
     const val = Number(e.target.value);
     $("val-ratio").textContent = `${val}%`;
     currentOccupiedRatio = val / 100.0;
-    for (let i = 0; i < 4; i++) {
-      const t = $(`score-thresh-${i}`);
-      if (t) t.style.left = `${val}%`;
+    if (currentDetectorType !== "yolo") {
+      for (let i = 0; i < 4; i++) {
+        const t = $(`score-thresh-${i}`);
+        if (t) t.style.left = `${val}%`;
+      }
     }
   });
+  if ($("slider-yolo-conf")) {
+    $("slider-yolo-conf").addEventListener("input", (e) => {
+      const val = Number(e.target.value);
+      $("val-yolo-conf").textContent = `${val}%`;
+      currentYoloConf = val / 100.0;
+      if (currentDetectorType === "yolo") {
+        for (let i = 0; i < 4; i++) {
+          const t = $(`score-thresh-${i}`);
+          if (t) t.style.left = `${val}%`;
+        }
+      }
+    });
+  }
   $("slider-debounce").addEventListener("input", (e) => {
     $("val-debounce").textContent = `${Number(e.target.value).toFixed(1)}s`;
   });
@@ -555,6 +620,7 @@
     const payload = {
       diff_threshold: Number($("slider-diff").value),
       occupied_ratio: Number($("slider-ratio").value) / 100.0,
+      yolo_confidence: $("slider-yolo-conf") ? Number($("slider-yolo-conf").value) / 100.0 : currentYoloConf,
       debounce_seconds: Number($("slider-debounce").value),
     };
     try {
